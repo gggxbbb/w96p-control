@@ -1,51 +1,24 @@
-# Domain Docs
+# 领域文档约定
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+本项目采用单一上下文布局。开发者和工程类技能在探索代码前，先查看根目录的 `CONTEXT.md`，再阅读 `docs/adr/` 中与当前任务相关的架构决策记录（ADR）。
 
-## Before exploring, read these
+这些文档按需建立。文件尚不存在时，继续当前任务，不必先创建占位文档或报告缺失。确定术语或架构决策后，再通过 `domain-modeling` 等相应流程记录。
 
-- **`CONTEXT.md`** at the repo root, or
-- **`CONTEXT-MAP.md`** at the repo root if it exists — it points at one `CONTEXT.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`** — read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+## 文件位置
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
-
-## File structure
-
-Single-context repo (most repos):
-
-```
-/
-├── CONTEXT.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
+```text
+CONTEXT.md          领域背景与术语
+docs/adr/          架构决策记录
+src/               应用代码
+packages/          SDK 与 CLI
 ```
 
-Multi-context repo (presence of `CONTEXT-MAP.md` at the root):
+如果项目以后建立 `CONTEXT-MAP.md`，则先读取其中的上下文索引，再阅读相关上下文的 `CONTEXT.md` 和 ADR。多上下文结构可以在 `src/<context>/docs/adr/` 保存局部决策，`docs/adr/` 保留系统级决策。
 
-```
-/
-├── CONTEXT-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── CONTEXT.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── CONTEXT.md
-        └── docs/adr/
-```
+## 术语与决策
 
-## Use the glossary's vocabulary
+在 Issue、设计建议、问题假设和测试名称中使用 `CONTEXT.md` 定义的术语，避免引入已明确弃用的同义词。
 
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `CONTEXT.md`. Don't drift to synonyms the glossary explicitly avoids.
+需要的概念尚未记录时，先判断项目是否已有对应说法。确实存在术语缺口时，在领域建模过程中补充。
 
-If the concept you need isn't in the glossary yet, that's a signal — either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
-
-## Flag ADR conflicts
-
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
-
-> _Contradicts ADR-0007 (event-sourced orders) — but worth reopening because…_
+若方案与已有 ADR 冲突，应指出具体记录及重新讨论的理由，不要直接覆盖原有决策。

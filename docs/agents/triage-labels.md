@@ -1,15 +1,13 @@
-# Triage Labels
+# Issue 分诊标签
 
-The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's issue tracker.
+本项目使用以下 5 个规范标签。工程类技能提到相应分诊角色时，使用表中的标签字符串。
 
-| Label in mattpocock/skills | Label in our tracker | Meaning                                  |
-| -------------------------- | -------------------- | ---------------------------------------- |
-| `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |
-| `needs-info`               | `needs-info`         | Waiting on reporter for more information |
-| `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
-| `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
-| `wontfix`                  | `wontfix`            | Will not be actioned                     |
+| 标签 | 含义 |
+| --- | --- |
+| `needs-triage` | 等待维护者评估 |
+| `needs-info` | 等待报告者补充信息 |
+| `ready-for-agent` | 需求已明确，可交由代理实施 |
+| `ready-for-human` | 需要人工实施 |
+| `wontfix` | 决定不处理 |
 
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
-
-Edit the right-hand column to match whatever vocabulary you actually use.
+例如，技能要求添加“可由代理独立处理”的标签时，使用 `ready-for-agent`。标签名称与技能约定保持一致，不翻译为中文标签。

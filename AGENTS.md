@@ -41,7 +41,7 @@
 ```
 packages/sdk/  ← BLE/DFU 协议 SDK（@gggxbbb/w96p-ble-sdk）
 src/           ← React UI + app 层胶水
-  stores/      ← SDK store re-export + app-only stores
+  stores/      ← 应用层 Zustand store（设备状态与应用状态）
   hooks/       ← React hooks（useBle 等胶水）
   components/  ← UI 组件
 ```
