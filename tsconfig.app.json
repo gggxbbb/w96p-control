@@ -21,7 +21,11 @@
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "paths": {
+      "@gggxbbb/w96p-ble-sdk": ["./packages/sdk/src"]
+    }
   },
-  "include": ["src"]
+  "include": ["src", "packages/sdk/src"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
 }

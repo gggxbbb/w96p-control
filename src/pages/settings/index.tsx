@@ -1,81 +1,232 @@
-import { Activity, Cpu, ExternalLink, Monitor, Moon, Sun } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { details, navigation } from '../../app/routes';
-import { Connect } from '../../components/connection/Connect';
-import { PageLink, Panel, Row } from '../../components/ui/Controls';
+import { useCallback, useState } from 'react';
 import { useBle } from '../../hooks/useBle';
-import { useCurveStore } from '../../stores/curve';
+import { useDeviceStore } from '../../stores/device';
 import { useSettingsStore } from '../../stores/settings';
-import { applyUpdate, checkForUpdate, updateBlocker, useUpdateStore } from '../../stores/update';
+import { Card } from '../../components/ui/Card';
+import { PageGrid } from '../../components/ui/PageGrid';
+import { DraggableCard } from '../../components/ui/DraggableCard';
+import { SegBtn } from '../../components/ui/SegBtn';
+import { isControlledBySW } from '../../lib/forceRefresh';
+import { checkAndUpdate } from '../../components/UpdatePrompt';
+import type { ResponsiveLayouts } from 'react-grid-layout';
 
-const themes = [['system', '系统', Monitor], ['light', '浅色', Sun], ['dark', '深色', Moon]] as const;
-
-function Updates() {
-  const { connected, busy, state } = useBle();
-  const { available, pending, applying, checking, offline } = useUpdateStore();
-  const dirty = useCurveStore(s => !!Object.keys(s.drafts).length);
-  const block = pending && updateBlocker(connected, busy || state === 'connecting', dirty);
-  return <Panel title="应用更新">
-    <Row label={pending ? '新版本已就绪' : offline ? '离线资源已就绪' : '离线服务未启用'}>
-      {pending
-        ? <button className="primary" disabled={applying || !!block} onClick={applyUpdate}>{applying ? '正在更新…' : '更新并重新加载'}</button>
-        : <button disabled={!available || checking} onClick={checkForUpdate}>{checking ? '正在检查…' : '检查更新'}</button>}
-    </Row>
-    {block && <p>{block}{dirty && !connected && <Link to={navigation.wind.path}> 查看草稿</Link>}</p>}
-  </Panel>;
-}
+const SETTINGS_LAYOUTS: ResponsiveLayouts = {
+  lg: [
+    { i: 'device', x: 0, y: 0, w: 6, h: 5 },
+    { i: 'appearance', x: 6, y: 0, w: 6, h: 3 },
+    { i: 'data', x: 0, y: 5, w: 6, h: 5 },
+    { i: 'curve', x: 6, y: 3, w: 6, h: 3 },
+    { i: 'cache', x: 6, y: 6, w: 6, h: 4 },
+    { i: 'about', x: 0, y: 11, w: 12, h: 4 },
+  ],
+  md: [
+    { i: 'device', x: 0, y: 0, w: 5, h: 5 },
+    { i: 'appearance', x: 5, y: 0, w: 5, h: 3 },
+    { i: 'data', x: 0, y: 5, w: 5, h: 5 },
+    { i: 'curve', x: 5, y: 3, w: 5, h: 3 },
+    { i: 'cache', x: 5, y: 6, w: 5, h: 4 },
+    { i: 'about', x: 0, y: 11, w: 10, h: 4 },
+  ],
+  sm: [
+    { i: 'device', x: 0, y: 0, w: 6, h: 5 },
+    { i: 'appearance', x: 0, y: 5, w: 6, h: 3 },
+    { i: 'data', x: 0, y: 8, w: 6, h: 5 },
+    { i: 'curve', x: 0, y: 13, w: 6, h: 3 },
+    { i: 'cache', x: 0, y: 16, w: 6, h: 4 },
+    { i: 'about', x: 0, y: 20, w: 6, h: 4 },
+  ],
+  xs: [
+    { i: 'device', x: 0, y: 0, w: 2, h: 6 },
+    { i: 'appearance', x: 0, y: 6, w: 2, h: 4 },
+    { i: 'data', x: 0, y: 10, w: 2, h: 6 },
+    { i: 'curve', x: 0, y: 16, w: 2, h: 4 },
+    { i: 'cache', x: 0, y: 20, w: 2, h: 5 },
+    { i: 'about', x: 0, y: 25, w: 2, h: 5 },
+  ],
+};
 
 export default function Settings() {
-  const { connected, state, deviceName, demo, connect, disconnect, busy } = useBle();
-  const settings = useSettingsStore();
-  const intervals = [...new Set([500, 1000, 2000, settings.pollIntervalMs])].sort((a, b) => a - b);
-  return <>
-    <div className="page-head"><h1>设置</h1></div>
-    <div className="columns">
-      <div className="column">
-        <Panel title="设备连接">
-          {connected ? <Row label={deviceName} detail={demo ? '离线演示' : '蓝牙已连接'}>
-            <button disabled={busy} onClick={disconnect}>断开连接</button>
-          </Row> : <Connect />}
-          <PageLink page={details.firmware} icon={<Cpu />} />
-          <PageLink page={details.diagnostic} icon={<Activity />} />
-          {!connected && state !== 'connecting' && <details className="row-details">
-            <summary>演示设备</summary>
-            <div className="actions">{(['W96P', 'W66D'] as const).map(profile =>
-              <button key={profile} onClick={() => void connect(profile)}>{profile} 演示</button>)}</div>
-          </details>}
-        </Panel>
-        <Panel title="偏好设置">
-          <Row label="外观">
-            <div className="segments">
-              {themes.map(([key, label, Icon]) => <button key={key} aria-pressed={settings.theme === key}
-                onClick={() => settings.setTheme(key)}><Icon size={15} />{label}</button>)}
+  const { isConnected, deviceName, disconnect } = useBle();
+  const firmwareVersion = useDeviceStore((s) => s.firmwareVersion);
+  const { theme, pollIntervalMs, curveEditorMode, historyRetentionMin, setTheme, setPollInterval, setCurveMode, setHistoryRetentionMin } = useSettingsStore();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleForceRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await new Promise((r) => setTimeout(r, 100));
+    await checkAndUpdate();
+  }, []);
+
+  const swActive = isControlledBySW();
+
+  return (
+    <PageGrid pageKey="settings" pageName="设置" defaultLayouts={SETTINGS_LAYOUTS}>
+      <DraggableCard key="device">
+        <Card title="设备信息">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+            <Row label="连接状态" value={isConnected ? '已连接' : '未连接'} accent={isConnected ? 'var(--color-success)' : 'var(--color-text-muted)'} />
+            <Row label="设备名称" value={deviceName ?? '--'} />
+            <Row label="设备档案" value={firmwareVersion ? `v${firmwareVersion}` : '--'} />
+            {isConnected && (
+              <button
+                onClick={disconnect}
+                style={{
+                  marginTop: '8px',
+                  background: 'transparent',
+                  color: 'var(--color-danger)',
+                  border: '0.5px solid var(--color-danger)',
+                  borderRadius: '4px',
+                  padding: '8px 12px',
+                  fontSize: '11px',
+                  fontFamily: 'var(--font-sans)',
+                  cursor: 'pointer',
+                }}
+              >
+                断开连接
+              </button>
+            )}
+          </div>
+        </Card>
+      </DraggableCard>
+
+      <DraggableCard key="appearance">
+        <Card title="外观">
+            <SettingRow label="主题">
+              <SegBtn
+                options={[{ value: 'dark' as const, label: '深色' }, { value: 'light' as const, label: '浅色' }]}
+                value={theme}
+                onChange={(v) => {
+                  setTheme(v);
+                  document.documentElement.dataset.theme = v;
+                }}
+              />
+            </SettingRow>
+        </Card>
+      </DraggableCard>
+
+      <DraggableCard key="data">
+        <Card title="数据采集">
+            <SettingRow label="轮询周期">
+              <SegBtn
+                options={[
+                  { value: 500 as const, label: '500ms' },
+                  { value: 1000 as const, label: '1s' },
+                  { value: 2000 as const, label: '2s' },
+                ]}
+                value={pollIntervalMs as 500 | 1000 | 2000}
+                onChange={(v) => setPollInterval(v)}
+              />
+            </SettingRow>
+            <SettingRow label="历史保留时长">
+              <SegBtn
+                options={[
+                  { value: 15 as const, label: '15 分钟' },
+                  { value: 30 as const, label: '30 分钟' },
+                  { value: 60 as const, label: '60 分钟' },
+                ]}
+                value={historyRetentionMin as 15 | 30 | 60}
+                onChange={(v) => setHistoryRetentionMin(v)}
+              />
+            </SettingRow>
+        </Card>
+      </DraggableCard>
+
+      <DraggableCard key="curve">
+        <Card title="自然风曲线编辑器">
+            <SettingRow label="默认编辑模式">
+              <SegBtn
+                options={[{ value: 'canvas' as const, label: 'Canvas 拖拽' }, { value: 'textarea' as const, label: '文本编辑' }]}
+                value={curveEditorMode}
+                onChange={(v) => setCurveMode(v)}
+              />
+            </SettingRow>
+        </Card>
+      </DraggableCard>
+
+      <DraggableCard key="cache">
+        <Card title="缓存">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ color: 'var(--color-text-muted)' }}>Service Worker</span>
+              <span style={{
+                color: swActive ? 'var(--color-success)' : 'var(--color-text-dim)',
+                fontSize: '11px',
+              }}>
+                {swActive ? '已激活' : '未激活'}
+              </span>
             </div>
-          </Row>
-          <Row label="轮询间隔">
-            <select aria-label="轮询间隔" value={settings.pollIntervalMs} onChange={e => settings.setPollInterval(Number(e.target.value))}>
-              {intervals.map(ms => <option key={ms} value={ms}>{ms / 1000} 秒</option>)}
-            </select>
-          </Row>
-          <Row label="曲线编辑方式">
-            <div className="segments">
-              {(['canvas', 'textarea'] as const).map(key => <button key={key} aria-pressed={settings.curveEditorMode === key}
-                onClick={() => settings.setCurveMode(key)}>{key === 'canvas' ? '画布' : '文本'}</button>)}
+            <div style={{ fontSize: '11px', color: 'var(--color-text-dim)', lineHeight: '1.5' }}>
+              强制刷新将清除所有本地缓存并重新加载，确保获取最新版本的应用。
             </div>
-          </Row>
-        </Panel>
-      </div>
-      <div className="column">
-        <Updates />
-        <Panel title="关于">
-          <Row label="支持设备"><span>W96P / W66D</span></Row>
-          <Row label="代码版本"><code>{import.meta.env.VITE_COMMIT_HASH}</code></Row>
-          <Row label="构建时间"><span>{new Date(import.meta.env.VITE_BUILD_TIME).toLocaleString('zh-CN')}</span></Row>
-          <a href="https://github.com/gggxbbb/w96p-control" className="row page-link" target="_blank" rel="noreferrer">
-            <strong>GitHub</strong><ExternalLink size={17} />
-          </a>
-        </Panel>
-      </div>
+            <button
+              onClick={handleForceRefresh}
+              disabled={refreshing}
+              style={{
+                marginTop: '4px',
+                background: refreshing ? 'var(--color-bg-hover)' : 'transparent',
+                color: 'var(--color-warning)',
+                border: '0.5px solid var(--color-warning)',
+                borderRadius: '4px',
+                padding: '8px 16px',
+                fontSize: '12px',
+                fontFamily: 'var(--font-sans)',
+                cursor: refreshing ? 'not-allowed' : 'pointer',
+                opacity: refreshing ? 0.6 : 1,
+              }}
+            >
+              {refreshing ? '刷新中...' : '强制刷新'}
+            </button>
+          </div>
+        </Card>
+      </DraggableCard>
+
+      <DraggableCard key="about">
+        <Card title="关于">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', color: 'var(--color-text-muted)' }}>
+              <Row label="应用" value="W96P 控制 v1.0" />
+              <Row label="提交" value={import.meta.env.VITE_COMMIT_HASH ?? 'unknown'} />
+              <Row label="构建" value={new Date(import.meta.env.VITE_BUILD_TIME ?? Date.now()).toLocaleString('zh-CN')} />
+              <Row label="协议" value="BLE GATT (FFF0/FFD0/FFE0)" />
+              <Row label="支持设备" value="W96P / W66D" />
+              <Row label="字体" value="MiSans" />
+              <div style={{ marginTop: '4px' }}>
+                <a
+                  href="https://github.com/gggxbbb/w96p-control"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    color: 'var(--color-accent)',
+                    textDecoration: 'none',
+                    fontSize: '12px',
+                  }}
+                >
+                  GitHub ↗
+                </a>
+              </div>
+              <div style={{ marginTop: '4px', fontSize: '10px', color: 'var(--color-text-dim)' }}>
+                Web Bluetooth API · Chrome 56+ / Edge 79+
+              </div>
+            </div>
+        </Card>
+      </DraggableCard>
+    </PageGrid>
+  );
+}
+
+function Row({ label, value, accent }: { label: string; value: string; accent?: string }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <span style={{ color: 'var(--color-text-muted)' }}>{label}</span>
+      <span style={{ color: accent || 'var(--color-text)', fontVariantNumeric: 'tabular-nums' }}>{value}</span>
     </div>
-  </>;
+  );
+}
+
+function SettingRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div style={{ marginBottom: '12px' }}>
+      <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '6px' }}>{label}</div>
+      {children}
+    </div>
+  );
 }

@@ -1,80 +1,151 @@
-import { useRef, useState } from 'react';
-import { Minus, Plus } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { useBle } from '../../hooks/useBle';
+import { useDeviceStore } from '../../stores/device';
+import { Card } from '../ui/Card';
+import { GearRow } from './GearRow';
+import { Toggle } from '../ui/Toggle';
 
-interface Props {
-  value: number;
-  disabled: boolean;
-  onCommit: (value: number) => Promise<boolean>;
+export function SpeedControl() {
+  const { setFanSpeed, toggleNatureWind } = useBle();
+  const fanSpeed = useDeviceStore((s) => s.fanSpeed);
+  const natureWindOn = useDeviceStore((s) => s.natureWindOn);
+
+  const min = 0;
+  const max = 100;
+
+  const [dragSpeed, setDragSpeed] = useState<number | null>(null);
+  const [inputValue, setInputValue] = useState(String(fanSpeed));
+  const [adjustInterval, setAdjustInterval] = useState<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    if (dragSpeed === null) setInputValue(String(fanSpeed));
+  }, [fanSpeed, dragSpeed]);
+
+  const displaySpeed = dragSpeed ?? fanSpeed;
+
+  const commit = (v: number) => {
+    const clamped = Math.max(min, Math.min(max, v));
+    setFanSpeed(clamped);
+  };
+
+  const startAdjust = (delta: number) => {
+    commit(displaySpeed + delta);
+    const id = setInterval(() => {
+      setDragSpeed((prev) => {
+        const cur = prev ?? fanSpeed;
+        const next = Math.max(min, Math.min(max, cur + delta));
+        return next;
+      });
+    }, 100);
+    setAdjustInterval(id);
+  };
+
+  const stopAdjust = () => {
+    if (adjustInterval) {
+      clearInterval(adjustInterval);
+      setAdjustInterval(null);
+    }
+    if (dragSpeed !== null) {
+      commit(dragSpeed);
+      setDragSpeed(null);
+    }
+  };
+
+  useEffect(() => () => { if (adjustInterval) clearInterval(adjustInterval); }, [adjustInterval]);
+
+  const submitInput = () => {
+    const v = parseInt(inputValue, 10);
+    if (!isNaN(v)) commit(v);
+    else setInputValue(String(fanSpeed));
+  };
+
+  return (
+    <Card title="转速控制" subtitle={natureWindOn ? '自然风模式' : '手动模式'}>
+      <GearRow />
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '12px' }}>
+        <span style={{ color: 'var(--color-text-muted)', fontSize: '10px', width: '36px' }}>转速</span>
+        <input
+          type="range"
+          min={min}
+          max={max}
+          value={displaySpeed}
+          onChange={(e) => setDragSpeed(Number(e.target.value))}
+          onMouseUp={(e) => { commit(Number((e.target as HTMLInputElement).value)); setDragSpeed(null); }}
+          onTouchEnd={(e) => { commit(Number((e.target as HTMLInputElement).value)); setDragSpeed(null); }}
+          style={{ flex: 1, accentColor: 'var(--color-accent)', height: '4px' }}
+        />
+        <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: '12px', minWidth: '40px', textAlign: 'right' }}>
+          {displaySpeed}%
+        </span>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: 'var(--color-text-dim)', paddingLeft: '46px' }}>
+        <span>{min}</span>
+        <span>{max}</span>
+      </div>
+
+      <div style={{ display: 'flex', gap: '8px', marginTop: '10px', alignItems: 'center' }}>
+        <button
+          onMouseDown={() => startAdjust(-1)}
+          onMouseUp={stopAdjust}
+          onMouseLeave={stopAdjust}
+          onTouchStart={() => startAdjust(-1)}
+          onTouchEnd={stopAdjust}
+          style={btnStyle}
+        >−</button>
+        <button
+          onMouseDown={() => startAdjust(1)}
+          onMouseUp={stopAdjust}
+          onMouseLeave={stopAdjust}
+          onTouchStart={() => startAdjust(1)}
+          onTouchEnd={stopAdjust}
+          style={btnStyle}
+        >+</button>
+        <div style={{ flex: 1 }} />
+        <input
+          type="number"
+          min={min}
+          max={max}
+          value={inputValue}
+          onChange={(e) => setInputValue(e.target.value)}
+          onBlur={submitInput}
+          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+          style={numberInputStyle}
+        />
+        <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>%</span>
+      </div>
+
+      <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '0.5px solid var(--color-border)' }}>
+        <Toggle checked={natureWindOn} onChange={(on) => toggleNatureWind(on)} label="自然风模式" />
+      </div>
+    </Card>
+  );
 }
 
-const adjustKeys = new Set(['Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const btnStyle: React.CSSProperties = {
+  width: '40px',
+  height: '40px',
+  background: 'transparent',
+  border: '0.5px solid var(--color-border-strong)',
+  borderRadius: '4px',
+  color: 'var(--color-text-muted)',
+  fontSize: '18px',
+  fontFamily: 'var(--font-sans)',
+  cursor: 'pointer',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+};
 
-export function SpeedControl({ value, disabled, onCommit }: Props) {
-  const [preview, setPreview] = useState<number>();
-  const [number, setNumber] = useState<string>();
-  const latest = useRef<number | undefined>(undefined);
-  const pointer = useRef<number | undefined>(undefined);
-  const keyboard = useRef(false);
-  const shown = preview ?? value;
-
-  function cancel() {
-    keyboard.current = false;
-    pointer.current = undefined;
-    latest.current = undefined;
-    setPreview(undefined);
-  }
-
-  async function commit() {
-    const target = latest.current;
-    latest.current = undefined;
-    keyboard.current = false;
-    pointer.current = undefined;
-    if (!disabled && target !== undefined && target !== value) await onCommit(target);
-    setPreview(undefined);
-  }
-
-  return <div className="speed-controls">
-    <form className="speed-entry" onSubmit={async e => {
-      e.preventDefault();
-      if (number !== undefined && await onCommit(Number(number))) setNumber(undefined);
-    }}>
-      <label>风速</label>
-      <input type="number" aria-label="指定风速" min={0} max={100} step={1} required disabled={disabled}
-        value={number ?? shown} onChange={e => setNumber(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Escape') setNumber(undefined); }} />
-      <span>%</span>
-      {number !== undefined && <>
-        <button disabled={disabled} className="primary">应用</button>
-        <button type="button" onClick={() => setNumber(undefined)}>取消</button>
-      </>}
-    </form>
-    <div className="speed-range">
-      <button aria-label="降低风速" disabled={disabled || value === 0 || number !== undefined}
-        onClick={() => void onCommit(value - 1)}><Minus /></button>
-      <input type="range" min={0} max={100} step={1} value={shown}
-        aria-label="调节风速" aria-valuetext={shown + '%'} disabled={disabled || number !== undefined}
-        onPointerDown={e => {
-          if (!e.isPrimary || e.button !== 0) return;
-          pointer.current = e.pointerId;
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onChange={e => {
-          latest.current = e.currentTarget.valueAsNumber;
-          setPreview(latest.current);
-          if (pointer.current === undefined && !keyboard.current) void commit();
-        }}
-        onPointerUp={e => { if (pointer.current === e.pointerId) void commit(); }}
-        onPointerCancel={cancel}
-        onLostPointerCapture={e => { if (pointer.current === e.pointerId) cancel(); }}
-        onKeyDown={e => {
-          if (e.key === 'Escape') cancel();
-          if (adjustKeys.has(e.key)) keyboard.current = true;
-        }}
-        onKeyUp={e => { if (keyboard.current && adjustKeys.has(e.key)) void commit(); }}
-        onBlur={() => { if (keyboard.current) void commit(); else if (pointer.current !== undefined) cancel(); }}
-      />
-      <button aria-label="提高风速" disabled={disabled || value === 100 || number !== undefined}
-        onClick={() => void onCommit(value + 1)}><Plus /></button>
-    </div>
-  </div>;
-}
+const numberInputStyle: React.CSSProperties = {
+  width: '60px',
+  background: 'var(--color-bg-page)',
+  border: '0.5px solid var(--color-border-strong)',
+  borderRadius: '4px',
+  padding: '6px 8px',
+  color: 'var(--color-text)',
+  fontSize: '12px',
+  fontFamily: 'var(--font-sans)',
+  fontVariantNumeric: 'tabular-nums',
+  textAlign: 'right',
+};
