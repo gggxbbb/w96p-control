@@ -12,8 +12,9 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import type { DeviceSession } from '../core/session.js';
-import { registerBuiltinCommands, type CommandContext } from '../core/commands.js';
+import type { DeviceSession } from '@gggxbbb/w96p-ble-sdk';
+import metadata from '../../package.json' with { type: 'json' };
+import type { CommandContext } from '../core/commands.js';
 import { commandForToolName, toolArgsToTokens, toolListFromRegistry } from './tools.js';
 
 export interface McpServerOptions {
@@ -28,10 +29,8 @@ const errorResult = (message: string) => ({
 
 export async function runMcpServer(opts: McpServerOptions): Promise<void> {
   const { session, connectDevice } = opts;
-  registerBuiltinCommands();
-
   const server = new Server(
-    { name: 'w96p-cli', version: '0.0.0' },
+    { name: 'w96p-cli', version: metadata.version },
     { capabilities: { tools: {} } },
   );
 
@@ -42,7 +41,9 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const { name, arguments: input } = req.params;
     try {
-      // fan_status 返回完整结构化快照（其余命令返回文本结果）
+      const cmd = commandForToolName(name);
+      if (!cmd) return errorResult(`未知工具: ${name}`);
+      const tokens = toolArgsToTokens(cmd, input ?? {});
       if (name === 'fan_status') {
         return {
           content: [
@@ -58,10 +59,6 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
         };
       }
 
-      const cmd = commandForToolName(name);
-      if (!cmd) return errorResult(`未知工具: ${name}`);
-
-      const tokens = toolArgsToTokens(cmd, (input ?? {}) as Record<string, unknown>);
       const lines: string[] = [];
       const ctx: CommandContext = {
         session,
@@ -72,21 +69,9 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
       };
       await cmd.execute(tokens, ctx);
 
-      // fan_connect 成功后等首个轮询快照（≤1.5s），避免紧随的 fan_status 拿到空快照
-      if (name === 'fan_connect' && session.sessionState.connected) {
-        if (session.snapshot.fanSpeed === undefined) {
-          await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, 1500);
-            const off = session.onSnapshot(() => {
-              clearTimeout(timer);
-              off();
-              resolve();
-            });
-          });
-        }
-        lines.push(
-          `已连接: ${session.sessionState.deviceName ?? '未知设备'}（快照已就绪）`,
-        );
+      if ((name === 'fan_connect' || name === 'fan_rescan') && session.sessionState.connected) {
+        const status = session.snapshot.fanSpeed === undefined ? '等待读数' : '快照已就绪';
+        lines.push(`已连接 ${session.sessionState.deviceName ?? '未知设备'}（${status}）`);
       }
 
       return { content: [{ type: 'text' as const, text: lines.join('\n') || 'OK' }] };

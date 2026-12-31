@@ -4,26 +4,26 @@
 
 - **绝对禁止**在用户未明确指令的情况下执行 `git commit` 或 `git push`
 - 改动完成后只能汇报改了什么，等待用户说"提交""推送""commit""push"等关键词
-- **但凡改动过 `packages/sdk/` 下的任何代码**，必须主动询问是否需要 bump `packages/sdk/package.json` 中的版本号
 
-## BLE GATT 操作必须走调度器
+## SDK 版本号
 
-所有 `timedRead` / GATT 读写都必须通过 `GattScheduler` 的三个队列之一：
+- SDK 主版本号跟随兼容固件版本号。固件 `1.8` 系列对应 SDK `18.x.y`，固件 `1.7` 系列对应 SDK `17.x.y`。
+- 兼容固件系列不变时，接口和功能调整只更新次版本号或修订号。
+- 修改 `packages/sdk/` 下的代码后，必须主动询问用户是否调整 `packages/sdk/package.json` 中的版本号。
+  用户已指定版本时，按指定版本执行。
 
-| 方法 | 用途 |
-|------|------|
-| `this.scheduler.enqueueWrite(task)` | 用户写入，最高优先级 |
-| `this.scheduler.enqueueRead(task)` | 用户显式读取，中等优先级 |
-| `this.scheduler.enqueuePoll(task)` | 轮询读取，最低优先级 |
+## BLE GATT 操作必须通过调度器
 
-**禁止**在任何地方裸调 `this.chars.get(uuid).readValue()` 或 `this.timedRead()` 而不包一层 `enqueueRead`/`enqueuePoll`/`enqueueWrite`。否则会和正在进行的其他 GATT 操作冲突 → `GATT operation already in progress` → catch 返回默认值 → UI 静默失败。
+每次连接共用一个 `GattScheduler`。所有 GATT 读写都必须通过对应队列执行，包括连接时的初始读取。
 
-**例外**：`detectCompatMode()` 在 `connect()` 中、轮询启动前执行，没有并发问题，可以裸调。
+| 队列 | 优先级 | 调用示例 |
+| --- | --- | --- |
+| `enqueueWrite` | 高 | `DeviceLink.command()` 执行控制命令，`DeviceInfoChannel.request()` 发送查询 |
+| `enqueueRead` | 中 | `readTimer()` 和 `readBleSn()` 通过 `DeviceLink.read()` 读取设备状态 |
+| `enqueuePoll` | 低 | `DeviceLink.poll()` 通过 `sample()` 分组读取设备状态 |
 
-新建方法对照已有方法的模式：
-- `readTimer` / `readBleSn` 之类 → `scheduler.enqueueRead`
-- `pollOnce` 里的批量读 → `scheduler.enqueuePoll`
-- `sendDfu` → `scheduler.enqueueWrite`
+组合命令在同一个写入任务中通过 `Command` 完成前置读取、写入和回读。
+禁止在任务内等待同一调度器中的另一个任务。详见 [BLE 通信架构](docs/ble-architecture.md)。
 
 ## 状态管理
 
@@ -38,15 +38,10 @@
 
 ## 目录结构
 
-```
-packages/sdk/  ← BLE/DFU 协议 SDK（@gggxbbb/w96p-ble-sdk）
-src/           ← React UI + app 层胶水
-  stores/      ← 应用层 Zustand store（设备状态与应用状态）
-  hooks/       ← React hooks（useBle 等胶水）
-  components/  ← UI 组件
-```
-
-SDK 只包含协议逻辑，不依赖 React。App 层只做 UI 和胶水，不包含 BLE 协议细节。
+- `packages/sdk/` 负责设备会话、BLE 协议和 GATT 调度，保持独立于 React。
+- `packages/cli/` 提供命令行、终端界面和 MCP 服务，复用 SDK 的设备会话。
+- `src/` 负责网页界面和应用逻辑。`stores/` 管理状态，`hooks/` 连接 SDK 与界面，`components/` 存放组件。
+- BLE 协议细节统一放在 SDK 中。
 
 ## Agent skills
 

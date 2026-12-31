@@ -1,71 +1,56 @@
 # @gggxbbb/w96p-cli
 
-W96P、W66D 风扇的 Node.js 调试工具，提供终端交互界面（TUI）和模型上下文协议（MCP）服务两种运行模式。工具使用本项目的 BLE SDK，通过 `webbluetooth` 访问蓝牙设备。
+在终端或 MCP 客户端中使用 W96P 和 W66D 风扇。需要 Node.js 22.12 或更高版本。
+连接风扇需要开启蓝牙并授予系统权限。每个进程使用一个设备会话。
 
-## 安装与启动
+## 启动
 
-CLI 的包声明为 Node.js `>=20`，但当前锁定的 Ink 7.1.1 要求 Node.js `>=22`。运行当前代码应使用 Node.js 22 或更高版本；同时开发根目录网页时，应满足 Vite 的要求，使用 Node.js 22.12.0 或更高版本。
-
-连接真实设备还需要可用的蓝牙适配器、系统权限及兼容的原生依赖。项目原有记录未确认 macOS、Linux 的实际运行结果，不能仅凭依赖提供预编译包判断平台可用。
-
-直接运行已发布的包：
-
-```bash
+```sh
 npx -y @gggxbbb/w96p-cli
+npx -y @gggxbbb/w96p-cli --name W96P --poll 1000
 npx -y @gggxbbb/w96p-cli --mcp
-npx -y @gggxbbb/w96p-cli --virtual
 ```
 
-三条命令分别启动 TUI、MCP 服务和虚拟设备 TUI。也可以全局安装后使用 `w96p-cli`：
+在仓库中开发时，运行 `pnpm cli` 启动终端界面，运行 `pnpm cli --mcp` 启动标准输入输出服务。
 
-```bash
-npm install -g @gggxbbb/w96p-cli
-w96p-cli --virtual
-```
-
-## 启动参数
-
-| 参数 | 说明 |
+| 参数 | 含义 |
 | --- | --- |
-| `--virtual` | 使用虚拟设备，无需真实风扇 |
-| `--mcp` | 启动使用标准输入、输出通信的 MCP 服务 |
-| `--name W96P` | 按设备名称子串匹配，不区分大小写 |
-| `--poll 1000` | 设置轮询间隔，单位为 ms；默认 500，范围为 100～60,000 |
+| `--name W96P` | 选择名称包含指定文字的第一台风扇，忽略大小写 |
+| `--poll 1000` | 每轮结束后的等待毫秒数，默认 500，允许 100 至 60000 |
+| `--mcp` | 通过 MCP 接受命令，等待客户端主动连接设备 |
+| `--virtual` | 连接演示设备。独立的扫描命令仍访问本机蓝牙 |
 
-TUI 在没有名称筛选条件时展示设备选择菜单。指定 `--name` 后自动选择匹配设备。MCP 没有交互菜单，未指定名称时自动选择首台匹配设备。
+## 终端操作
 
-轮询间隔是两轮操作之间的等待时间，实际数据刷新周期还包含 BLE 读写耗时。
+启动终端界面时自动扫描。使用方向键选择风扇，按回车键连接，按 Esc 取消。
+仅有一台候选设备时，等待 2 秒后自动选择。在命令输入界面按上下方向键查看日志，按 PgUp 或 PgDn 翻页。
+Windows 将一次扫描分成多个最长 3 秒的时间段，保留候选设备和用户选择。
+Linux 会先检查蓝牙控制器。扫描和连接共用适配器可用性检查。
 
-## TUI 操作
-
-界面包含状态、命令日志和 SDK 诊断面板。输入 `help` 查看当前命令。
-
-| 命令 | 说明 |
+| 命令 | 用途 |
 | --- | --- |
-| `speed <0-100>` | 设置风速百分比 |
-| `gear <0-4>` | 设置档位，0 表示关闭 |
-| `timer <秒>` | 设置定时，0 表示取消；CLI 接受 0～65,535 |
-| `delay <秒>` | 设置蓝牙休眠延时；CLI 接受 0～65,535 |
-| `nature <on\|off>` | 开关自然风 |
-| `geardown <on\|off>` | 设置降档模式 |
-| `calib <1档> <2档> <3档> <4档>` | 设置各档风速，每项为 0～100 |
-| `battcap <mAh> <标称电压V>` | 设置电池标称容量 |
-| `powswitch <开关名> <on\|off>` | 设置电源寄存器开关 |
-| `turbo <on\|off>` | 开关 Turbo |
-| `turbotime <1-199秒>` | 设置 Turbo 时间，当前 CLI 限制为 1～199 秒 |
-| `light <0-4>` | 设置灯光亮度 |
-| `blename <名称>` | 修改蓝牙名称，需要固件支持 |
-| `blesn <on\|off>` | 设置广播名称中的序列号显示 |
-| `scan [秒]` | 扫描设备，扫描窗口为 1～30 秒 |
-| `connect [名称]` | 连接设备，可按名称筛选 |
-| `disconnect` / `rescan` | 断开连接 / 重新扫描连接 |
-| `status` / `clear` / `exit` | 查看快照 / 清屏 / 退出 |
+| `scan [秒]` | 列出附近的风扇，默认 5 秒，允许 1 至 30 秒 |
+| `connect [名称]`、`disconnect`、`rescan` | 连接、断开、断开后重新扫描并连接 |
+| `status`、`help`、`clear` | 查看状态、查看命令、清空日志 |
+| `exit`、`quit` | 断开设备并退出 |
+| `speed <风速>`、`gear <档位>` | 风速为 0 至 100，档位为 1 至 4，档位 0 表示关机 |
+| `timer <秒>` | 设置定时关机，0 取消，最大 65535 秒 |
+| `delay <秒>` | 设置蓝牙休眠，0 表示永不休眠，非零值按 10 至 65535 秒处理 |
+| `nature <开关>` | 切换自然风 |
+| `geardown <开关>` | 开启后按键直接关机，关闭后逐级降档 |
+| `calib <一档> <二档> <三档> <四档>` | 四个 0 至 100 的整数，后一档至少等于前一档 |
+| `battcap <mAh> <V>` | 按标称容量和电压设置设备容量，写入后核对 mWh |
+| `turbo <开关>`、`turbotime <秒>` | 开关 Turbo，持续时间上限由固件和特征长度决定，0 恢复默认 |
+| `light <等级>` | 亮度为 0 至 4，0 关灯 |
+| `blename <名称>` | 固件 1.3 和 1.4 支持修改蓝牙名称，最多 17 个 UTF-8 字节 |
+| `blesn <开关>` | 固件 1.7 起可设置广播名称中的序列号显示 |
+| `powswitch <开关名> <开关>` | 保留命令名，设备寄存器只读，调用会报告限制原因 |
 
-CLI 的输入范围不等于所有固件的有效范围。Turbo、灯光、名称修改和 `BLE_SN` 的支持条件不同，详见 [协议参考](../../docs/ble-protocol.md)。
+终端开关参数接受 `on`、`off`、`1` 或 `0`。设备实际能力见连接后的状态。
 
 ## MCP 服务
 
-使用 `--mcp` 时，标准输出仅传输 MCP 消息，日志写入标准错误。客户端配置示例：
+客户端通过标准输入输出通信。服务把诊断日志写入标准错误。使用 npx 的客户端配置如下。
 
 ```json
 {
@@ -78,38 +63,25 @@ CLI 的输入范围不等于所有固件的有效范围。Turbo、灯光、名�
 }
 ```
 
-服务从命令注册表生成 `fan_` 前缀工具，参数以客户端获取的工具定义为准。`help`、`clear`、`exit`、`quit` 仅用于 TUI，不作为 MCP 工具暴露。
+1. 调用 `fan_scan`，例如传入 `{"windowSec": 5}` 查看附近的设备。
+2. 调用 `fan_connect`，例如传入 `{"name": "W96P"}`。省略名称时按启动参数选择，默认连接第一台匹配设备。
+3. 调用 `fan_status` 查看 JSON 文本中的 `session` 和 `snapshot`。
+   风速在连接就绪时可用，固件版本和扩展能力会继续更新。
+4. 依照工具返回的参数定义调用控制命令。例如 `fan_speed` 接受 `{"pct": 35}`，`fan_nature` 接受 `{"on": true}`。
+5. 调用 `fan_disconnect` 结束会话。断开后 `snapshot` 为空对象。
 
-典型调用顺序如下。这是工具调用示意，不是终端命令：
+工具列表由命令注册表生成，终端专用的帮助、清屏和退出命令留在终端。
+未知参数、类型错误、越界值和设备操作失败会返回 `isError: true`。
+标准输入关闭时服务断开设备并退出。
 
-```text
-fan_scan({"windowSec": 5})
-fan_connect({"name": "W96P"})
-fan_status({})
-fan_speed({"pct": 30})
-fan_disconnect({})
+## 开发检查
+
+在仓库根目录运行以下命令。安装检查会使用生成的 `dist/cli.mjs` 启动 MCP 服务。
+
+```sh
+pnpm --dir packages/cli typecheck
+pnpm --dir packages/cli test
+pnpm check:cli
 ```
 
-MCP 启动后由客户端显式连接设备。未连接时调用需要设备的工具会返回错误。状态快照按增量更新，固件版本等延迟查询字段可能晚于基础数据到达。
-
-## 连接限制
-
-- 每个进程管理一台设备。使用同一风扇前，先断开其他网页或 CLI 客户端。
-- 首次扫描可能需要数秒。查看诊断日志，区分扫描等待、权限错误和连接失败。
-- CLI 不提供 DFU 或 OTA 固件升级，请使用网页端的升级入口。
-- 虚拟设备适合验证命令流程，不能证明真实蓝牙链路可用。
-
-## 从源码开发
-
-在仓库根目录安装依赖后执行：
-
-```bash
-pnpm cli --virtual
-pnpm --filter @gggxbbb/w96p-cli typecheck
-pnpm --filter @gggxbbb/w96p-cli test
-pnpm --filter @gggxbbb/w96p-cli build
-```
-
-源码入口为 [main.tsx](src/main.tsx)，命令定义在 [commands.ts](src/core/commands.ts)，MCP 工具映射在 [tools.ts](src/mcp/tools.ts)。构建产物为 `dist/cli.mjs`。
-
-本包使用 [MIT 许可证](../../LICENSE)。
+[协议参考](https://github.com/gggxbbb/w96p-control/blob/main/docs/ble-protocol.md) · [MIT 许可证](LICENSE)

@@ -6,6 +6,7 @@
  */
 
 import type { PowReg } from './commands.js';
+import type { PowerConfigRegs } from './parsers.js';
 
 /** 开关位定义 */
 export interface PowSwitchDef {
@@ -122,10 +123,29 @@ export const POW_SEGS: PowSegDef[] = [
 /** 寄存器中文标题映射 */
 export const REG_TITLES: Record<PowReg, string> = {
   '1A': 'POW_1A — 电压与协议支持',
-  '1C': 'POW_1C — PD/FCP Source/Sink',
+  '1C': 'POW_1C — PD 与 FCP 输入输出',
   '1D': 'POW_1D — AFC/FCP/SCP/SFCP',
-  '1E': 'POW_1E — QC Source',
+  '1E': 'POW_1E — QC 输出',
   '2A': 'POW_2A — PD 版本与 PPS1 电压',
   '2B': 'POW_2B — PD Fix/PPS/重新广播',
   '2C': 'POW_2C — PDO 电流',
 };
+
+/** 依据 W96P 寄存器定义解释原始字节，端口实际协商结果需另行读取。 */
+export function describePowerRegisters(config: PowerConfigRegs) {
+  return (Object.keys(REG_TITLES) as PowReg[]).map(reg => {
+    const byte = config[`pow${reg}`];
+    const switches = POW_SWITCHES.filter(item => item.reg === reg).map(item => {
+      const set = !!(byte & (1 << item.bit));
+      const enabled = item.inverted ? !set : set;
+      return { key: item.key, label: item.label, value: enabled ? '开启' : '关闭' };
+    });
+    const options = POW_SEGS.filter(item => item.reg === reg).map(item => {
+      const code = (byte >> item.bitOffset) & ((1 << item.bitWidth) - 1);
+      const selected = item.options.find(option => option.value === code);
+      if (!selected) throw new Error('无法识别寄存器字段 ' + item.key);
+      return { key: item.key, label: item.label, value: selected.label };
+    });
+    return { reg, title: REG_TITLES[reg], byte, fields: [...switches, ...options] };
+  });
+}

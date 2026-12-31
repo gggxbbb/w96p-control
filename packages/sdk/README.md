@@ -1,167 +1,119 @@
 # @gggxbbb/w96p-ble-sdk
 
-用于 W96P、W66D 风扇的 BLE 协议 SDK，提供设备管理、状态解析、命令编码、虚拟设备和自然风曲线算法。SDK 无外部运行时依赖，不包含 React 组件或 Zustand store。
+W96P 和 W66D 蓝牙风扇的 TypeScript SDK。提供设备会话、GATT 调度、协议解析和自然风曲线算法。
 
-## 安装与运行条件
+**SDK 主版本跟随兼容固件系列。** `18.x.y` 对应固件 1.8，`17.x.y` 对应固件 1.7。
+同一系列中的接口调整使用次版本号或修订号。连接后通过 `snapshot.capabilities` 判断当前设备可以执行哪些操作。
 
-```bash
+## 安装
+
+```sh
 npm install @gggxbbb/w96p-ble-sdk
 ```
 
-当前包入口为 `src/index.ts`，直接导出 TypeScript 源码。接入项目需要能够处理 TypeScript 的构建工具或运行环境。
+工作区使用 TypeScript 源码。用 pnpm 打包后，ES 模块入口和类型声明分别为 `dist/index.js` 和 `dist/index.d.ts`。
+浏览器需要支持 Web Bluetooth，在安全环境中由用户点击按钮发起连接。
+Node.js 需要向 `BleManager` 注入实现了 `GattTransport` 的平台适配器。
 
-浏览器端默认使用 `WebBluetoothTransport`，需要可用的 Web Bluetooth 接口。Node.js 接入需要注入传输实现，可参考仓库内的 [NodeTransport](../cli/src/core/nodeTransport.ts)。
+## 管理连接
 
-## 连接和控制设备
-
-先注册回调，再由用户点击按钮触发连接。连接状态变为 `connected` 后启动轮询；初始配置、版本和序列号会继续异步读取。
+`DeviceSession` 负责启动轮询、合并当前连接的快照，并在断开时清空快照。下面的函数可以绑定到界面按钮。
 
 ```ts
-import { BleManager } from '@gggxbbb/w96p-ble-sdk';
+import { BleManager, DeviceSession } from '@gggxbbb/w96p-ble-sdk';
 
-const manager = new BleManager();
+const session = new DeviceSession(1000);
+const stop = session.onSnapshot(({ fanSpeed, battery }) => {
+  console.log(fanSpeed, battery?.voltageMv);
+});
+session.onError(message => console.error(message));
 
-manager.onSnapshot = (snapshot) => {
-  if (snapshot.fanSpeed !== undefined) {
-    console.log('风速百分比：', snapshot.fanSpeed);
-  }
-  if (snapshot.battery) {
-    console.log('电池电压（mV）：', snapshot.battery.voltageMv);
-  }
-};
-manager.onState = (state, name) => {
-  console.log('连接状态：', state, name);
-  if (state === 'connected') manager.startPolling(1000);
-};
-manager.onError = (message) => console.error(message);
-
-// 在应用的连接按钮点击回调中调用。
 export async function connectFan() {
-  await manager.connect();
+  await session.connect(new BleManager());
 }
 
-// 仅在已连接时调用。
 export async function setFanSpeed(percent: number) {
-  await manager.writeFanSpeed(percent);
+  await session.requireManager().writeFanSpeed(percent);
 }
 
 export function disconnectFan() {
-  manager.disconnect();
+  session.disconnect();
+}
+
+export function dispose() {
+  stop();
+  session.disconnect();
 }
 ```
 
-`onSnapshot` 返回增量数据，调用方需要合并快照。SDK 不会替调用方保存界面状态。
+- `session.onState` 提供 `idle`、`connecting`、`connected`、`error` 四种状态。
+  `onState`、`onSnapshot` 和 `onError` 均返回取消订阅函数。
+- 风速读取成功后连接就绪。固件版本、序列号、曲线和电池数据陆续到达。字段值为 `undefined` 时显示缺失状态。
+- 使用 `session.setPolling(1000, !document.hidden)` 同步轮询间隔和页面可见性。
+  轮询间隔以毫秒为单位，从上一轮结束时计时。
+- 直接使用 `BleManager` 时，`onSnapshot` 回调只提供增量。调用方负责合并数据、启动轮询和清理展示状态。
 
-`connect()` 会捕获连接错误并发送状态与错误回调，不能仅凭 Promise 完成判断连接成功。部分写方法失败后回滚快照或记录日志，并不向调用方抛出错误。需要确认设备最终状态时，应查看后续快照或调用相应读取方法。
+## 处理命令结果
 
-`disconnect()` 会清空回调；复用同一实例重连时，须先重新注册回调。
+调用方应当等待连接和读写方法返回的 Promise，并在界面或命令入口处理拒绝原因。
+连接取消、缺少能力、参数无效、传输失败和回读不符都会抛出异常。
+断开时正在执行和排队等待的操作均会收到取消错误。部分指令可能已经送达，请在重连后核实设备状态。
 
-## 常用操作
-
-以下参数是 SDK 接口的单位和形状；调用方仍需按设备能力校验输入。
-
-| 方法 | 参数或返回值 |
+| 方法 | 约定 |
 | --- | --- |
-| `writeFanSpeed(percent)` | 风速百分比，0～100 |
-| `writeGear(gear)` | 0 表示关闭，1～4 表示档位 |
-| `writeTimer(seconds)` | 定时秒数，0 表示取消 |
-| `readTimer()` | 返回剩余秒数 |
-| `writeNatureWind(enabled)` | 自然风开关 |
-| `writeNatureCurve(points)` | 恰好 128 个曲线点 |
-| `readNatureCurve()` | 返回设备曲线 |
-| `writeSpeedCalib(speeds)` | 4 个档位校准值组成的元组 |
-| `writeBatteryCapacity(mah, voltage)` | 容量与标称电压，内部转换为 mWh |
-| `readBatteryCapacity()` | 返回设备容量，单位为 mWh |
-| `startPolling(intervalMs)` | 启动轮询，间隔单位为 ms |
-| `stopPolling()` | 停止后续轮询 |
+| `writeGear(gear)` | 0 表示关机，1 至 4 表示档位。支持读取档位时核对档位值 |
+| `writeFanSpeed(percent)` | 0 至 100 的整数。手动操作会退出互斥模式 |
+| `writeTimer(seconds)`、`readTimer()` | 定时范围为 0 至 65535 秒，0 表示取消。回读允许扣除通信耗时 |
+| `writeShutdownDelay(seconds)` | 0 表示永不休眠，1 至 9 秒按 10 秒处理，最大 65535 秒 |
+| `writeGearDownMode(mode)` | 0 逐级降档，1 直接关机 |
+| `writeSpeedCalib(speeds)` | 按档位传入四个 0 至 100 的整数，后一档至少等于前一档 |
+| `writeNatureWind(on)` | 切换自然风并回读开关 |
+| `readNatureCurve()`、`writeNatureCurve(points)` | 恰好 128 个风速值。写入后逐点核对 |
+| `writeNatureWindCtrl(op)` | 1 发送保存指令，2 发送恢复指令并重新读取曲线 |
+| `writeBatteryCapacity(mah, voltage)` | 传入 mAh 和 V，以 mWh 写入并回读 |
+| `readBatteryCapacity()` | 返回标称能量，单位为 mWh |
+| `writePowCIn(on)`、`writePowCOut(on)` | 读取对应开关，写入 USB-C 输入或输出设置并核对结果 |
 
-完整接口见 [`IBleManager`](src/ble/types.ts)。Turbo、灯光和蓝牙广播配置属于可选能力；不能仅凭方法存在就认定设备支持。
+固件 1.3 起提供 Turbo 和亮度设置。1.3 和 1.4 支持修改蓝牙名称。
+1.5 起支持读取 Turbo 状态、剩余时间和双字节时长，1.7 起支持广播序列号开关。
+设置时长前检查 `turboTimeMax`，0 表示暂不可写。只写特征的成功结果表示指令已经发送。
 
-## 注入传输实现
+`describePowerRegisters` 用于展示电源寄存器。寄存器写入和高压输入配置会返回受限错误。
+固件信息由会话自动查询，已弃用的 `DfuManager` 仅允许查询版本和序列号。
 
-`GattTransport.requestDevice` 返回 `GattDevice`，设备对象继续提供 GATT 服务器、服务、特征和事件接口。完整契约见 [transport.ts](src/ble/transport.ts)。
+## 传输与诊断
+
+`GattTransport.requestDevice` 返回 `GattDevice`。平台适配器提供服务发现、特征属性、通知和断开事件。
+适配器返回的 `DataView` 应保留真实偏移与长度。
+GATT 操作按写入、显式读取、轮询的优先级串行执行。
 
 ```ts
-import { BleManager } from '@gggxbbb/w96p-ble-sdk';
-import type { GattTransport } from '@gggxbbb/w96p-ble-sdk';
+import { BleManager, type BleMetricsCollector, type GattTransport } from '@gggxbbb/w96p-ble-sdk';
 
 export function createManager(transport: GattTransport) {
-  return new BleManager(transport);
+  const metrics: BleMetricsCollector = {
+    recordOp: operation => console.log(operation),
+    recordSnapshot: queues => console.log(queues),
+    setSchedulerState: state => console.log(state),
+  };
+  return new BleManager(transport, metrics);
 }
 ```
 
-自定义传输只负责平台适配。协议命令、解析和调度仍由 SDK 处理。新增 GATT 操作必须通过 `GattScheduler`，优先级依次为写入、显式读取、轮询。
+`VirtualManager` 供应用展示演示设备。实际兼容性需要按型号和固件在真机上验证。
 
-## 收集诊断指标
-
-默认的 `NoOpMetricsCollector` 不保存指标。需要记录操作耗时和队列状态时，可注入收集器：
+## 生成自然风曲线
 
 ```ts
-import { BleManager } from '@gggxbbb/w96p-ble-sdk';
-import type { BleMetricsCollector } from '@gggxbbb/w96p-ble-sdk';
+import { CURVE_LENGTH, DEFAULT_LAYER, synthesizeLayers } from '@gggxbbb/w96p-ble-sdk';
 
-const metrics: BleMetricsCollector = {
-  recordOp: (operation) => console.log(operation),
-  recordSnapshot: (snapshot) => console.log(snapshot),
-  setSchedulerState: (state) => console.log(state),
-};
-
-const manager = new BleManager(undefined, metrics);
+const points = synthesizeLayers(CURVE_LENGTH, [
+  { ...DEFAULT_LAYER, waveform: 'sine', amplitude: 30, frequency: 2 },
+]);
 ```
 
-## 使用虚拟设备
+`PRESETS` 提供平滑、安静和强劲三种预设。`synthesizeWithEnvelope` 支持带包络的多层合成。
 
-虚拟设备适用于界面开发和流程调试，无需蓝牙硬件。它不能替代真实设备兼容性验证。
-
-```ts
-import { VirtualManager } from '@gggxbbb/w96p-ble-sdk';
-
-const manager = new VirtualManager();
-manager.setVirtualProfile(false); // false 为 W96P，true 为 W66D。
-manager.onSnapshot = (snapshot) => console.log(snapshot);
-await manager.connect();
-
-// 调试结束后调用 manager.disconnect()。
-```
-
-## 合成自然风曲线
-
-使用 `LayerConfig` 或默认图层创建配置，避免遗漏图层字段：
-
-```ts
-import {
-  DEFAULT_LAYER,
-  synthesizeLayers,
-} from '@gggxbbb/w96p-ble-sdk';
-import type { LayerConfig } from '@gggxbbb/w96p-ble-sdk';
-
-const layers: LayerConfig[] = [
-  { ...DEFAULT_LAYER, enabled: true, waveform: 'sine', amplitude: 30, frequency: 2 },
-];
-const curve = synthesizeLayers(128, layers);
-```
-
-`generateWaveSample` 和 `generateLayer` 用于波形采样；`applyEnvelope`、`synthesizeWithEnvelope` 用于包络调制；`DEFAULT_CURVE`、`PRESETS` 提供默认曲线和预设。具体参数见 [curvePresets.ts](src/lib/curvePresets.ts)。
-
-## 其他导出
-
-| 类别 | 主要导出 |
-| --- | --- |
-| 状态与接口 | `BleSnapshot`、`BleState`、`IBleManager` |
-| 传输 | `GattTransport`、`GattDevice`、`GattServer`、`GattService`、`GattCharacteristic` |
-| 解析 | `parseBatteryInfo`、`parsePowerStatus`、`parseMotorInfo`、`parsePowerConfig` |
-| 命令 | `cmd`、`encodeCmd`、`SERVICES`、`CHARS` |
-| 固件能力 | `compareVersion`、`getFeatures`、`FEATURE_DELTAS` |
-| 型号 | `isCompatModel`、`defaultSpeeds`、`SPEED_RANGE` |
-| 电源位域 | `POW_SWITCHES`、`POW_SEGS`、`REG_TITLES` |
-| 调度与指标 | `GattScheduler`、`WriteQueue`、`BleMetricsCollector`、`OpRecord`、`SchedulerSnapshot` |
-
-DFU 相关导出目前仍可用，但在 [包入口](src/index.ts) 中已标记为弃用，计划在后续版本移除。
-
-## 版本与固件能力
-
-现有版本系列中，`18.x.y` 对应固件 1.8 系列，`17.x.y` 对应固件 1.7 系列。SDK 版本号不能替代运行时能力判断。
-
-当前功能表在固件 1.3 启用 Turbo、灯光和名称修改，在 1.5 增加双字节 Turbo 时间等能力并移除名称修改，在 1.7 增加 `BLE_SN`。未知版本或兼容模式会启用全部曾添加的功能标识，这不代表设备一定具有相应特征。
-
-更多实现说明见 [BLE 通信架构](../../docs/ble-architecture.md) 和 [协议参考](../../docs/ble-protocol.md)。本包使用 [MIT 许可证](../../LICENSE)。
+[协议参考](https://github.com/gggxbbb/w96p-control/blob/main/docs/ble-protocol.md)
+· [通信架构](https://github.com/gggxbbb/w96p-control/blob/main/docs/ble-architecture.md)
+· [MIT 许可证](LICENSE)

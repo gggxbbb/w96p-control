@@ -13,7 +13,11 @@ export type { OpRecord, SchedulerSnapshot } from './ble/metrics.js';
 
 // ── Transport abstraction ──
 export type { GattTransport, GattDevice, GattServer, GattService, GattCharacteristic, GattCharacteristicProperties, GattCharacteristicValueChangedEvent, RequestDeviceOptions } from './ble/transport.js';
-export { WebBluetoothTransport } from './ble/webTransport.js';
+export { WebBluetoothDevice, WebBluetoothTransport } from './ble/webTransport.js';
+export { DeviceSession } from './ble/session.js';
+export type { SessionState } from './ble/session.js';
+export type { DeviceCapabilities } from './ble/capabilities.js';
+export { MAX_TIMER_SECONDS, CURVE_LENGTH, REGISTER_LOCK } from './ble/capabilities.js';
 export { SERVICES, CHARS, OPTIONAL_CHARS, ALL_OPTIONAL_SERVICES, MAIN_SERVICE, DFU_SERVICE, DFU_WRITE, DFU_NOTIFY } from './ble/uuids.js';
 
 // ── Commands ──
@@ -30,7 +34,7 @@ export type { FeatureDelta } from './ble/features.js';
 export { isCompatModel, defaultSpeeds, SPEED_RANGE, DEFAULT_SPEEDS_FULL, DEFAULT_SPEEDS_COMPAT } from './ble/profiles.js';
 
 // ── Power Switches ──
-export { POW_SWITCHES, POW_SEGS, REG_TITLES } from './ble/powSwitches.js';
+export { POW_SWITCHES, POW_SEGS, REG_TITLES, describePowerRegisters } from './ble/powSwitches.js';
 
 // ── BLE Infrastructure ──
 export { BleManager } from './ble/manager.js';

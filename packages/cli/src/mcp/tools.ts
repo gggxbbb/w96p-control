@@ -58,15 +58,31 @@ export function commandForToolName(toolName: string): Command | undefined {
 /** 把 MCP 调用的 JSON 参数转成命令层的字符串 token 序列 */
 export function toolArgsToTokens(cmd: Command, input: Record<string, unknown>): string[] {
   const tokens: string[] = [];
-  for (const a of cmd.args ?? []) {
+  const args = cmd.args ?? [];
+  for (const key of Object.keys(input)) {
+    if (!args.some(arg => arg.name === key)) throw new Error('未知参数 ' + key);
+  }
+  for (const a of args) {
     const v = input[a.name];
     if (v === undefined) {
       if (a.required) throw new Error(`缺少参数: ${a.name}`);
       continue;
     }
-    if (a.type === 'bool') tokens.push(v ? 'on' : 'off');
-    else if (a.rest) tokens.push(...String(v).split(/\s+/));
-    else tokens.push(String(v));
+    if (a.type === 'bool') {
+      if (typeof v !== 'boolean') throw new Error(a.name + ' 必须是布尔值');
+      tokens.push(v ? 'on' : 'off');
+    } else if (a.type === 'string') {
+      if (typeof v !== 'string' || !v.trim()) throw new Error(a.name + ' 必须是非空字符串');
+      tokens.push(...(a.rest ? v.trim().split(/\s+/) : [v]));
+    } else {
+      if (typeof v !== 'number' || !Number.isFinite(v) || (a.type === 'int' && !Number.isInteger(v))) {
+        throw new Error(a.name + (a.type === 'int' ? ' 必须是整数' : ' 必须是数字'));
+      }
+      if ((a.min !== undefined && v < a.min) || (a.max !== undefined && v > a.max)) {
+        throw new Error(a.name + ' 超出范围');
+      }
+      tokens.push(String(v));
+    }
   }
   return tokens;
 }

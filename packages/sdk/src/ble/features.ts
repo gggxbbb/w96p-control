@@ -13,7 +13,7 @@
  * @returns 1（a > b）、0（相等）、-1（a < b）
  */
 export function compareVersion(a: string | null, b: string): number {
-  if (!a || a === 'unknown') return -1;
+  if (!a || !/^\d+(?:\.\d+)*$/.test(a) || !/^\d+(?:\.\d+)*$/.test(b)) return -1;
   const ap = a.split('.').map(Number);
   const bp = b.split('.').map(Number);
   for (let i = 0; i < Math.max(ap.length, bp.length); i++) {
@@ -53,22 +53,12 @@ export const FEATURE_DELTAS: [string, FeatureDelta][] = [
  * 根据固件版本获取启用的功能集合
  *
  * @param version - 设备固件版本号（可能为 null 或 "unknown"）
- * @param isCompatMode - 兼容模式下默认启用所有功能
+ * @param _isCompatMode - 电机信息格式与固件能力分别判断
  * @returns 功能标识字符串的集合
  */
-export function getFeatures(version: string | null, isCompatMode = false): Set<string> {
-  // 未获取版本信息时与兼容模式一样，默认启用所有功能
-  const unknown = isCompatMode || !version || version === 'unknown';
-  if (unknown) {
-    const all = new Set(FEATURE_BASE);
-    for (const [, delta] of FEATURE_DELTAS) {
-      if (delta.add) for (const f of delta.add) all.add(f);
-    }
-    return all;
-  }
+export function getFeatures(version: string | null, _isCompatMode = false): Set<string> {
   const enabled = new Set(FEATURE_BASE);
-  const sorted = [...FEATURE_DELTAS].sort((a, b) => compareVersion(a[0], b[0]));
-  for (const [ver, delta] of sorted) {
+  for (const [ver, delta] of FEATURE_DELTAS) {
     if (compareVersion(version, ver) < 0) break;
     if (delta.add) for (const f of delta.add) enabled.add(f);
     if (delta.remove) for (const f of delta.remove) enabled.delete(f);

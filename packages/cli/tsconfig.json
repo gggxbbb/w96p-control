@@ -16,10 +16,7 @@
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true,
-    "forceConsistentCasingInFileNames": true,
-    "paths": {
-      "@gggxbbb/w96p-ble-sdk": ["../sdk/src"]
-    }
+    "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "../sdk/src"]
+  "include": ["src"]
 }

@@ -2,7 +2,7 @@
  * GATT transport abstraction
  *
  * Decouples `BleManager` and `WriteQueue` from the Web Bluetooth API so the
- * SDK can run under both browsers and Node.js (e.g., via noble).
+ * SDK can run under both browsers and Node.js.
  */
 
 export interface GattCharacteristicProperties {
@@ -41,6 +41,7 @@ export interface GattCharacteristic {
 export interface GattService {
   readonly uuid: string;
   getCharacteristic(uuid: string): Promise<GattCharacteristic>;
+  getCharacteristics?(): Promise<GattCharacteristic[]>;
 }
 
 export interface GattServer {
@@ -52,6 +53,7 @@ export interface GattServer {
 }
 
 export interface GattDevice {
+  readonly id?: string;
   readonly name: string | null;
   readonly gatt: GattServer;
   addEventListener(type: 'gattserverdisconnected', listener: () => void): void;
@@ -65,4 +67,5 @@ export interface RequestDeviceOptions {
 
 export interface GattTransport {
   requestDevice(options: RequestDeviceOptions): Promise<GattDevice>;
+  cancelRequest?(): void;
 }

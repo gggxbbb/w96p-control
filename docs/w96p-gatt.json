@@ -6,7 +6,7 @@
    "uuid16bitServiceDefinitions": {},
    "uuid128bitServiceDefinitions": {
       "0000fee000001000800000805f9b34fb": {
-         "name": "DFU"
+         "name": "设备信息与 DFU"
       },
       "0000ffd000001000800000805f9b34fb": {
          "name": "电源"
@@ -24,12 +24,10 @@
    "uuid16bitCharacteristicDefinitions": {},
    "uuid128bitCharacteristicDefinitions": {
       "0000fff100001000800000805f9b34fb": {
-         "name": "电源",
-         "format": "TEXT"
+         "name": "电源与档位"
       },
       "0000fff200001000800000805f9b34fb": {
-         "name": "定时",
-         "format": "TEXT"
+         "name": "关机定时（秒）"
       },
       "0000fff300001000800000805f9b34fb": {
          "name": "风速"
@@ -38,10 +36,10 @@
          "name": "自然风"
       },
       "0000fff500001000800000805f9b34fb": {
-         "name": "关机延迟"
+         "name": "蓝牙休眠延时（秒）"
       },
       "0000fff600001000800000805f9b34fb": {
-         "name": "减档模式"
+         "name": "降档模式"
       },
       "0000fff700001000800000805f9b34fb": {
          "name": "档位校准"
@@ -74,7 +72,7 @@
          "name": "自然风累计点数"
       },
       "0000ffe200001000800000805f9b34fb": {
-         "name": "自然风运行总时长"
+         "name": "自然风计时原值"
       },
       "0000ffe300001000800000805f9b34fb": {
          "name": "128点风速曲线"

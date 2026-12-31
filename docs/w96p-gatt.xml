@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- W96P 风扇 BLE 服务定义 — 导入 nRF Connect 使用 -->
-<!-- nRF Connect → 右上角 ... → Import → 选择此文件 -->
+<!-- W96P 蓝牙特征参考。特征属性和读数以连接的设备为准。 -->
 <services>
   <!-- ===== 主控制服务 FFF0 ===== -->
   <service uuid="0000fff0-0000-1000-8000-00805f9b34fb" name="W96P 主控制">
-    <characteristic uuid="0000fff1-0000-1000-8000-00805f9b34fb" name="电源开关">
+    <characteristic uuid="0000fff1-0000-1000-8000-00805f9b34fb" name="电源与档位">
       <properties>read,write,notify</properties>
       <value>00</value>
     </characteristic>
@@ -20,17 +19,17 @@
       <properties>read,write,notify</properties>
       <value>00</value>
     </characteristic>
-    <characteristic uuid="0000fff5-0000-1000-8000-00805f9b34fb" name="关机延迟">
+    <characteristic uuid="0000fff5-0000-1000-8000-00805f9b34fb" name="蓝牙休眠延时（秒）">
       <properties>read,write</properties>
-      <value>00</value>
+      <value>0000</value>
     </characteristic>
-    <characteristic uuid="0000fff6-0000-1000-8000-00805f9b34fb" name="减档模式(0逐级/1直回)">
+    <characteristic uuid="0000fff6-0000-1000-8000-00805f9b34fb" name="降档模式(0逐级/1直回)">
       <properties>read,write</properties>
       <value>00</value>
     </characteristic>
     <characteristic uuid="0000fff7-0000-1000-8000-00805f9b34fb" name="档位校准(4档)">
       <properties>read,write</properties>
-      <value>142D4664</value>
+      <value></value>
     </characteristic>
     <characteristic uuid="0000fff8-0000-1000-8000-00805f9b34fb" name="Turbo时间(秒)">
       <properties>read,write</properties>
@@ -40,7 +39,7 @@
       <properties>read,write</properties>
       <value>00</value>
     </characteristic>
-    <characteristic uuid="0000fffa-0000-1000-8000-00805f9b34fb" name="灯光(0x00临时关灯)">
+    <characteristic uuid="0000fffa-0000-1000-8000-00805f9b34fb" name="灯光控制">
       <properties>write</properties>
       <value>00</value>
     </characteristic>
@@ -64,7 +63,7 @@
       <properties>read,notify</properties>
       <value></value>
     </characteristic>
-    <characteristic uuid="0000ffd4-0000-1000-8000-00805f9b34fb" name="电源配置(温度+电量)">
+    <characteristic uuid="0000ffd4-0000-1000-8000-00805f9b34fb" name="电源配置寄存器">
       <properties>read,write</properties>
       <value></value>
     </characteristic>
@@ -76,7 +75,7 @@
       <properties>read</properties>
       <value></value>
     </characteristic>
-    <characteristic uuid="0000ffe2-0000-1000-8000-00805f9b34fb" name="自然风运行总时长">
+    <characteristic uuid="0000ffe2-0000-1000-8000-00805f9b34fb" name="自然风计时原值">
       <properties>read</properties>
       <value></value>
     </characteristic>
@@ -90,11 +89,21 @@
     </characteristic>
   </service>
 
-  <!-- ===== 蓝牙配置服务 FFC0 (v1.3+, 名称修改 v1.5 废弃，保留 BLE_SN 开关 v1.7+) ===== -->
-  <service uuid="0000ffc0-0000-1000-8000-00805f9b34fb" name="W96P 蓝牙配置(v1.3+,v1.5废弃名称修改)">
-    <characteristic uuid="0000ffc1-0000-1000-8000-00805f9b34fb" name="蓝牙名称/SN配置(最长17字节)">
+  <service uuid="0000ffc0-0000-1000-8000-00805f9b34fb" name="W96P 蓝牙配置">
+    <characteristic uuid="0000ffc1-0000-1000-8000-00805f9b34fb" name="蓝牙名称与序列号显示">
       <properties>read,write</properties>
-      <value>57393650</value>
+      <value></value>
+    </characteristic>
+  </service>
+
+  <service uuid="0000fee0-0000-1000-8000-00805f9b34fb" name="W96P 设备信息与 DFU">
+    <characteristic uuid="0000fee1-0000-1000-8000-00805f9b34fb" name="DFU 写入">
+      <properties>write</properties>
+      <value></value>
+    </characteristic>
+    <characteristic uuid="0000fee2-0000-1000-8000-00805f9b34fb" name="DFU 通知">
+      <properties>notify</properties>
+      <value></value>
     </characteristic>
   </service>
 </services>

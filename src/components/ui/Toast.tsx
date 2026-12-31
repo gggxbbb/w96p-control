@@ -3,36 +3,21 @@ import { useToastStore } from '../../stores/toast';
 
 export function Toast() {
   const msg = useToastStore((s) => s.msg);
+  const error = useToastStore(s => s.error);
   const clear = useToastStore((s) => s.clear);
 
   useEffect(() => {
     if (!msg) return;
-    const id = setTimeout(clear, 3000);
+    const id = setTimeout(clear, error ? 7000 : 3000);
     return () => clearTimeout(id);
-  }, [msg, clear]);
+  }, [msg, clear, error]);
 
   if (!msg) return null;
 
   return (
-    <div
-      role="alert"
-      style={{
-        position: 'fixed',
-        bottom: '40px',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        background: 'var(--color-bg-surface)',
-        color: 'var(--color-text)',
-        border: '0.5px solid var(--color-border-strong)',
-        borderRadius: '8px',
-        padding: '10px 16px',
-        fontSize: '13px',
-        fontFamily: 'var(--font-sans)',
-        zIndex: 1000,
-        boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
-      }}
-    >
+    <div className={error ? 'toast toast-error' : 'toast'} role={error ? 'alert' : 'status'}>
       {msg}
+      <button type="button" onClick={clear} aria-label="关闭提示">×</button>
     </div>
   );
 }

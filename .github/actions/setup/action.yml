@@ -1,0 +1,12 @@
+name: Install workspace
+description: Use the package manager and dependency versions recorded in this repository
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+        package-manager-cache: false
+    - uses: pnpm/action-setup@v4
+    - shell: bash
+      run: pnpm install --frozen-lockfile

@@ -24,13 +24,9 @@ const notify = (): void => {
 export const pickerStore = {
   /** 设备出现：按 id 去重，select 更新为最新一次 */
   add(device: FoundDeviceInfo, select: () => void): void {
-    const existing = candidates.find((c) => c.id === device.id);
-    if (existing) {
-      existing.select = select;
-      existing.name = device.name;
-    } else {
-      candidates = [...candidates, { ...device, select }];
-    }
+    const index = candidates.findIndex(c => c.id === device.id);
+    const candidate = { ...device, select };
+    candidates = index < 0 ? [...candidates, candidate] : candidates.with(index, candidate);
     notify();
   },
   clear(): void {

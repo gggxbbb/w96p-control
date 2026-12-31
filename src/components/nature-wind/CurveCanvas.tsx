@@ -1,220 +1,76 @@
-import { useRef, useEffect, useCallback, useState } from 'react';
+import { useEffect, useRef, type PointerEvent } from 'react';
+import { CURVE_LENGTH } from '@gggxbbb/w96p-ble-sdk';
 
-interface CurveCanvasProps {
+interface Drawing {
+  pointer: number;
+  index: number;
+  value: number;
   points: number[];
-  onChange: (points: number[]) => void;
-  min: number;
-  max: number;
 }
 
-// 读取 CSS 变量，附带 fallback 避免 Canvas API 接收空字符串
-function readColor(name: string, fallback: string): string {
-  if (typeof window === 'undefined') return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
-}
-
-/** 线性插值：从 (lastIdx, lastVal) 到 (idx, val) 之间的所有整数点 */
-function interpolatePoints(
-  points: number[],
-  lastIdx: number,
-  lastVal: number,
-  idx: number,
-  val: number,
-  clampMin: number,
-  clampMax: number,
-) {
-  const minIdx = Math.min(lastIdx, idx);
-  const maxIdx = Math.max(lastIdx, idx);
-  for (let i = minIdx; i <= maxIdx; i++) {
-    const t = maxIdx === minIdx ? 0 : (i - minIdx) / (maxIdx - minIdx);
-    let v: number;
-    if (lastIdx <= idx) {
-      v = lastVal + (val - lastVal) * t;
-    } else {
-      v = val + (lastVal - val) * t;
-    }
-    points[i] = Math.round(Math.max(clampMin, Math.min(clampMax, v)));
-  }
-}
-
-export function CurveCanvas({ points, onChange, min, max }: CurveCanvasProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [size, setSize] = useState({ w: 600, h: 120 });
-  // 上一次处理过的画布坐标和对应值，用于插值
-  const lastPosRef = useRef<{ x: number; y: number } | null>(null);
-
-  // 响应容器宽度
+export function CurveCanvas({ points, onChange }: { points: number[]; onChange: (points: number[]) => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef<Drawing | undefined>(undefined);
   useEffect(() => {
-    if (!containerRef.current) return;
-    const ro = new ResizeObserver((entries) => {
-      const cr = entries[0].contentRect;
-      setSize({ w: Math.max(120, cr.width), h: 120 });
-    });
-    ro.observe(containerRef.current);
-    return () => ro.disconnect();
-  }, []);
-
-  const indexAt = (canvasX: number): number => {
-    return Math.max(0, Math.min(127, Math.round((canvasX / size.w) * 127)));
-  };
-
-  const valueAt = (canvasY: number): number => {
-    const range = max - min || 1;
-    const v = min + (1 - canvasY / size.h) * range;
-    return Math.round(Math.max(min, Math.min(max, v)));
-  };
-
-  const draw = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const { w, h } = size;
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const colorBgPage = readColor('--color-bg-page', '#1A1A18');
-    const colorBgInset = readColor('--color-bg-inset', '#232320');
-    const colorAccent = readColor('--color-accent', '#378ADD');
-
-    // 背景
-    ctx.fillStyle = colorBgPage;
-    ctx.fillRect(0, 0, w, h);
-
-    // 网格
-    ctx.strokeStyle = colorBgInset;
-    ctx.lineWidth = 0.5;
-    for (let i = 0; i <= 8; i++) {
-      const x = (i / 8) * w;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
+    const element = canvas.current!;
+    const context = element.getContext('2d');
+    if (!context) throw new Error('浏览器无法使用曲线画布');
+    function draw() {
+      const { width, height } = element.getBoundingClientRect();
+      const scale = window.devicePixelRatio;
+      element.width = Math.round(width * scale);
+      element.height = Math.round(height * scale);
+      context!.scale(scale, scale);
+      context!.strokeStyle = getComputedStyle(element).color;
+      context!.lineJoin = 'round';
+      context!.lineWidth = 2.5;
+      context!.beginPath();
+      points.forEach((v, i) => context!.lineTo(i / (points.length - 1) * width, (1 - v / 100) * height));
+      context!.stroke();
     }
-    for (let j = 0; j <= 4; j++) {
-      const y = (j / 4) * h;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-
-    if (points.length !== 128) return;
-    const range = max - min || 1;
-
-    // 曲线
-    ctx.strokeStyle = colorAccent;
-    ctx.lineWidth = 2;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    points.forEach((v, i) => {
-      const x = (i / 127) * w;
-      const y = h - ((v - min) / range) * h;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-  }, [points, size, min, max]);
-
-  useEffect(() => {
+    const resize = new ResizeObserver(draw);
+    const theme = new MutationObserver(draw);
+    resize.observe(element);
+    theme.observe(document.documentElement, { attributeFilter: ['data-theme'] });
     draw();
-  }, [draw]);
+    return () => { resize.disconnect(); theme.disconnect(); };
+  }, [points]);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!canvasRef.current) return;
-    canvasRef.current.setPointerCapture(e.pointerId);
-    setIsDrawing(true);
+  function coordinate(e: PointerEvent<HTMLCanvasElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    return { index: Math.round(x * (CURVE_LENGTH - 1)), value: Math.round((1 - y) * 100) };
+  }
 
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const idx = indexAt(x);
-    const v = valueAt(y);
-
-    lastPosRef.current = { x, y };
-
-    if (points[idx] !== v) {
-      const next = [...points];
-      next[idx] = v;
-      onChange(next);
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawing || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    const lastPos = lastPosRef.current;
-    if (!lastPos) {
-      lastPosRef.current = { x, y };
-      return;
-    }
-
-    const newIdx = indexAt(x);
-    const newVal = valueAt(y);
-    const lastIdx = indexAt(lastPos.x);
-    const lastVal = valueAt(lastPos.y);
-
-    if (newIdx === lastIdx && newVal === lastVal) return;
-
-    const next = [...points];
-    if (Math.abs(newIdx - lastIdx) <= 1) {
-      // 相邻或同点，直接设置
-      next[newIdx] = newVal;
-    } else {
-      // 快速拖拽时线性插值填充中间点
-      interpolatePoints(next, lastIdx, lastVal, newIdx, newVal, min, max);
-    }
-    lastPosRef.current = { x, y };
+  function start(e: PointerEvent<HTMLCanvasElement>) {
+    if (!e.isPrimary || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { index, value } = coordinate(e);
+    const next = points.with(index, value);
+    drawing.current = { pointer: e.pointerId, index, value, points: next };
     onChange(next);
-  };
+  }
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    setIsDrawing(false);
-    lastPosRef.current = null;
-    canvasRef.current?.releasePointerCapture(e.pointerId);
-  };
+  function move(e: PointerEvent<HTMLCanvasElement>) {
+    const previous = drawing.current;
+    if (previous?.pointer !== e.pointerId) return;
+    const { index, value } = coordinate(e);
+    if (index === previous.index && value === previous.value) return;
+    const next = [...previous.points];
+    const steps = Math.abs(index - previous.index);
+    const direction = Math.sign(index - previous.index);
+    for (let i = 1; i < steps; i++) {
+      next[previous.index + direction * i] = Math.round(previous.value + (value - previous.value) * i / steps);
+    }
+    next[index] = value;
+    drawing.current = { pointer: e.pointerId, index, value, points: next };
+    onChange(next);
+  }
 
-  return (
-    <div ref={containerRef} style={{ width: '100%' }}>
-      <canvas
-        ref={canvasRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        style={{
-          display: 'block',
-          cursor: 'crosshair',
-          touchAction: 'none',
-          borderRadius: '4px',
-        }}
-      />
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          marginTop: '4px',
-          fontSize: '10px',
-          color: 'var(--color-text-dim)',
-          fontVariantNumeric: 'tabular-nums',
-        }}
-      >
-        <span>0</span>
-        <span>32</span>
-        <span>64</span>
-        <span>96</span>
-        <span>127</span>
-      </div>
-    </div>
-  );
+  return <div className="curve-drawing">
+    <canvas ref={canvas} aria-label="自然风曲线，拖动绘制风速" onPointerDown={start} onPointerMove={move}
+      onPointerUp={move} onLostPointerCapture={() => { drawing.current = undefined; }} />
+    <div aria-hidden="true">{[1, 32, 64, 96, CURVE_LENGTH].map(i => <span key={i}>{i}</span>)}</div>
+  </div>;
 }

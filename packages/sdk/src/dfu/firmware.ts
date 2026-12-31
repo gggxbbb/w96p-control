@@ -95,21 +95,3 @@ function isAscii(byte: number): boolean {
 export function matchesDevice(firmware: FirmwareInfo, deviceProductName: string): boolean {
   return firmware.productName === deviceProductName;
 }
-
-/**
- * 比较版本号
- * @returns 1（新 > 旧）、0（相等）、-1（旧 < 新）
- * @deprecated
- */
-export function compareVersion(current: string, candidate: string): number {
-  const parse = (v: string): number[] => {
-    const m = v.match(/(\\d+)\\.(\\d+)/);
-    if (!m) return [0, 0];
-    return [parseInt(m[1]!), parseInt(m[2]!)];
-  };
-  const [ca, cb] = parse(current);
-  const [oa, ob] = parse(candidate);
-  if (oa !== ca) return oa > ca ? 1 : -1;
-  if (ob !== cb) return ob > cb ? 1 : -1;
-  return 0;
-}

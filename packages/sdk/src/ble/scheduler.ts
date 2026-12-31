@@ -1,151 +1,98 @@
-/**
- * GATT 三队列调度器
- *
- * 优先级：用户写 > 用户读 > 轮询读
- *
- * 所有 GATT 操作串行化，避免 "GATT operation already in progress" 错误。
- * 轮询读队列非空时不进入下一个轮询周期（由调用方通过 {@link pendingPollReads} 判断）。
- */
-
-type GattTask<T = unknown> = () => Promise<T>;
-
 import type { BleMetricsCollector } from './metrics.js';
 
-/** 调度器统计快照 */
+const priorities = ['write', 'read', 'poll'] as const;
+type Priority = typeof priorities[number];
+type GattTask<T> = () => Promise<T>;
+
 export interface SchedulerStats {
-  /** 写队列待处理数 */
   write: number;
-  /** 读队列待处理数 */
   read: number;
-  /** 轮询队列待处理数 */
   poll: number;
-  /** 是否正在执行 */
   active: boolean;
-  /** 当前执行的任务类型 */
-  current: 'idle' | 'write' | 'read' | 'poll';
+  current: 'idle' | Priority;
 }
 
+interface Job {
+  run(): Promise<void>;
+  reject(reason: Error): void;
+}
+
+/** 一个调度器只服务一次连接。销毁时所有调用均会结束。 */
 export class GattScheduler {
-  private writeQueue: GattTask[] = [];
-  private readQueue: GattTask[] = [];
-  private pollQueue: GattTask[] = [];
-  private running = false;
-  private currentTask: SchedulerStats['current'] = 'idle';
-  private metrics: BleMetricsCollector | null = null;
+  private readonly queues: Record<Priority, Job[]> = { write: [], read: [], poll: [] };
+  private readonly metrics?: BleMetricsCollector;
+  private current: SchedulerStats['current'] = 'idle';
+  private active?: Job;
+  private closed?: Error;
 
-  constructor(
-    _label = 'GATT',
-    metrics?: BleMetricsCollector,
-  ) {
-    this.metrics = metrics ?? null;
+  constructor(_label = 'BLE', metrics?: BleMetricsCollector) {
+    this.metrics = metrics;
   }
 
-  /** 当前待处理的轮询读任务数（外部用于判断是否可进入下一轮询周期） */
-  get pendingPollReads(): number {
-    return this.pollQueue.length;
-  }
+  get pendingPollReads(): number { return this.queues.poll.length; }
 
-  /** 获取当前调度器状态快照 */
   getStats(): SchedulerStats {
     return {
-      write: this.writeQueue.length,
-      read: this.readQueue.length,
-      poll: this.pollQueue.length,
-      active: this.running,
-      current: this.running ? this.currentTask : 'idle',
+      write: this.queues.write.length,
+      read: this.queues.read.length,
+      poll: this.queues.poll.length,
+      active: !!this.active,
+      current: this.current,
     };
   }
 
-  // ── 提交接口 ──
+  enqueueWrite<T>(task: GattTask<T>) { return this.enqueue('write', task); }
+  enqueueRead<T>(task: GattTask<T>) { return this.enqueue('read', task); }
+  enqueuePoll<T>(task: GattTask<T>) { return this.enqueue('poll', task); }
 
-  /** 提交用户写任务（最高优先级） */
-  enqueueWrite<T>(task: GattTask<T>): Promise<T> {
-    const { promise, resolve, reject } = Promise.withResolvers<T>();
-    this.writeQueue.push(async () => {
-      try { resolve(await task()); }
-      catch (e) { reject(e); }
-    });
-    console.log(`[调度器] +写 | ${this.stateSummary()}`);
-    this.kick();
-    return promise;
-  }
-
-  /** 提交用户读任务（中等优先级） */
-  enqueueRead<T>(task: GattTask<T>): Promise<T> {
-    const { promise, resolve, reject } = Promise.withResolvers<T>();
-    this.readQueue.push(async () => {
-      try { resolve(await task()); }
-      catch (e) { reject(e); }
-    });
-    console.log(`[调度器] +读 | ${this.stateSummary()}`);
-    this.kick();
-    return promise;
-  }
-
-  /** 提交轮询读任务（最低优先级） */
-  enqueuePoll<T>(task: GattTask<T>): Promise<T> {
-    const { promise, resolve, reject } = Promise.withResolvers<T>();
-    this.pollQueue.push(async () => {
-      try { resolve(await task()); }
-      catch (e) { reject(e); }
-    });
-    console.log(`[调度器] +轮询 | ${this.stateSummary()}`);
-    this.kick();
-    return promise;
-  }
-
-  /** 停止调度器并清空所有队列 */
   destroy(): void {
-    const w = this.writeQueue.length;
-    const r = this.readQueue.length;
-    const p = this.pollQueue.length;
-    if (w + r + p > 0) {
-      console.log(`[调度器] 销毁, 丢弃: 写×${w} 读×${r} 轮询×${p}`);
+    if (this.closed) return;
+    this.closed = new Error('设备连接已结束，操作已取消');
+    this.active?.reject(this.closed);
+    this.active = undefined;
+    for (const key of priorities) {
+      for (const job of this.queues[key].splice(0)) job.reject(this.closed);
     }
-    this.writeQueue.length = 0;
-    this.readQueue.length = 0;
-    this.pollQueue.length = 0;
-    this.running = false;
+    this.setState('idle');
   }
 
-  // ── 内部 ──
-
-  private stateSummary(): string {
-    return `写×${this.writeQueue.length} 读×${this.readQueue.length} 轮询×${this.pollQueue.length}`;
+  private enqueue<T>(key: Priority, task: GattTask<T>): Promise<T> {
+    if (this.closed) return Promise.reject(this.closed);
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    this.queues[key].push({
+      reject,
+      async run() {
+        try { resolve(await task()); }
+        catch (error) { reject(error); }
+      },
+    });
+    if (!this.active) void this.drain();
+    else this.snapshot();
+    return promise;
   }
 
-  private kick(): void {
-    if (this.running) return;
-    this.running = true;
-    void this.loop();
-  }
-
-  private async loop(): Promise<void> {
-    while (true) {
-      let source: SchedulerStats['current'] = 'idle';
-      let task = this.writeQueue.shift();
-      if (task) {
-        source = 'write';
-      } else {
-        task = this.readQueue.shift();
-        if (task) {
-          source = 'read';
-        } else {
-          task = this.pollQueue.shift();
-          if (task) source = 'poll';
-        }
+  private async drain(): Promise<void> {
+    while (!this.closed) {
+      const key = priorities.find(k => this.queues[k].length > 0);
+      if (!key) {
+        this.active = undefined;
+        this.setState('idle');
+        return;
       }
-      if (!task) break;
-
-      this.currentTask = source;
-      this.metrics?.setSchedulerState(source);
-      const label = source === 'write' ? '写' : source === 'read' ? '读' : '轮询';
-      console.log(`[调度器] 执行 ${label} | 剩余 ${this.stateSummary()}`);
-      await task();
+      const job = this.queues[key].shift()!;
+      this.active = job;
+      this.setState(key);
+      if (!this.closed) await job.run();
     }
-    this.currentTask = 'idle';
-    this.running = false;
-    this.metrics?.setSchedulerState('idle');
-    console.log(`[调度器] 空闲`);
+  }
+
+  private setState(state: SchedulerStats['current']) {
+    this.current = state;
+    this.metrics?.setSchedulerState(state);
+    this.snapshot();
+  }
+
+  private snapshot() {
+    this.metrics?.recordSnapshot({ ts: performance.now(), ...this.getStats() });
   }
 }

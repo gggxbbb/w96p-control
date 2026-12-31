@@ -1,0 +1,62 @@
+name: Checks
+
+on:
+  pull_request:
+    paths-ignore: ['**.md', '**/LICENSE']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', '**/LICENSE']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          affected() {
+            local name=$1
+            shift
+            if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+              echo "$name=true" >> "$GITHUB_OUTPUT"
+            elif git diff --quiet "$BASE" HEAD -- "$@" ':(exclude)**/*.md'; then
+              echo "$name=false" >> "$GITHUB_OUTPUT"
+            elif [[ $? == 1 ]]; then
+              echo "$name=true" >> "$GITHUB_OUTPUT"
+            else
+              exit 1
+            fi
+          }
+          shared=(package.json pnpm-lock.yaml pnpm-workspace.yaml .github/actions .github/workflows/checks.yml packages/sdk)
+          affected sdk "${shared[@]}" scripts/check-package.mjs .github/workflows/prepare-package.yml .github/workflows/publish-sdk.yml
+          affected cli "${shared[@]}" scripts/check-package.mjs .github/workflows/prepare-package.yml .github/workflows/publish-cli.yml packages/cli
+          affected web "${shared[@]}" src public index.html 'tsconfig*.json' vite.config.ts vitest.config.ts scripts/check-web.mjs scripts/generate-icons.mjs 'docs/w96p-gatt.*'
+      - uses: ./.github/actions/setup
+      - run: pnpm lint
+      - if: steps.scope.outputs.sdk == 'true'
+        name: Check SDK
+        run: |
+          pnpm --dir packages/sdk typecheck
+          pnpm --dir packages/sdk test
+          pnpm check:sdk
+      - if: steps.scope.outputs.cli == 'true'
+        name: Check CLI and MCP
+        run: |
+          pnpm --dir packages/cli typecheck
+          pnpm --dir packages/cli test
+          pnpm check:cli
+      - if: steps.scope.outputs.web == 'true'
+        name: Check web app in Chrome
+        run: |
+          pnpm test
+          pnpm build
+          pnpm test:web

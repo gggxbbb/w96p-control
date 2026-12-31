@@ -3,7 +3,7 @@
     "target": "es2023",
     "lib": ["ES2024", "DOM"],
     "module": "esnext",
-    "types": ["web-bluetooth"],
+    "types": ["web-bluetooth", "node"],
     "skipLibCheck": true,
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
@@ -17,6 +17,5 @@
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+  "include": ["src", "test"]
 }

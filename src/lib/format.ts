@@ -6,6 +6,6 @@ export const fmtTimer = (sec: number) => {
 };
 export const fmtShutdown = (sec: number) => {
   if (sec === 0) return '永不';
-  if (sec < 60) return `${sec}秒`;
-  return `${Math.floor(sec / 60)}分`;
+  if (sec % 60) return `${sec} 秒`;
+  return `${sec / 60} 分钟`;
 };

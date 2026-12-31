@@ -1,269 +1,115 @@
-/**
- * Node BLE 传输层
- *
- * 将 webbluetooth（SimpleBLE）的 device/server/service/characteristic
- * 包装为 SDK 的 GattTransport 接口族。设备选择策略通过构造函数注入，
- * transport 本身保持哑层；不触碰 navigator 全局。
- */
-
-import { Bluetooth, getAdapters } from 'webbluetooth';
-import { readdirSync } from 'node:fs';
-import type {
-  GattCharacteristic,
-  GattCharacteristicProperties,
-  GattCharacteristicValueChangedEvent,
-  GattDevice,
-  GattServer,
-  GattService,
-  GattTransport,
-  RequestDeviceOptions,
+import { existsSync, readdirSync } from 'node:fs';
+import {
+  MAIN_SERVICE,
+  WebBluetoothDevice,
+  type GattDevice,
+  type GattTransport,
+  type RequestDeviceOptions,
 } from '@gggxbbb/w96p-ble-sdk';
-
-/** 确认本机有可用蓝牙适配器；无则抛友好错误，避免 native abort。 */
-function assertBluetoothAvailable(): void {
-  if (process.platform === 'linux') {
-    let hasSysfsAdapter = false;
-    try {
-      hasSysfsAdapter = readdirSync('/sys/class/bluetooth').some((name) => name.startsWith('hci'));
-    } catch {
-      hasSysfsAdapter = false;
-    }
-    if (!hasSysfsAdapter) {
-      throw new Error(
-        '未检测到蓝牙适配器（/sys/class/bluetooth 下无 hci 设备）。请确认运行环境有可用的 BLE，或使用 --virtual 运行虚拟模式。',
-      );
-    }
-  }
-
-  let adapters: unknown[] = [];
-  try {
-    adapters = getAdapters();
-  } catch (e) {
-    throw new Error(`无法枚举蓝牙适配器: ${e instanceof Error ? e.message : String(e)}`);
-  }
-
-  if (adapters.length === 0) {
-    throw new Error(
-      '未检测到蓝牙适配器。请确认运行环境有可用的 BLE，或使用 --virtual 运行虚拟模式。',
-    );
-  }
-}
 
 export interface FoundDeviceInfo {
   id: string;
   name: string | null;
 }
 
-/**
- * 设备发现回调：返回 true 立即选中该设备；
- * 返回 false 可保存 select 稍后调用（交互选择，见 CLI-4）
- */
-export type DeviceFoundCallback = (device: FoundDeviceInfo, select: () => void) => boolean;
+type DeviceFound = (device: FoundDeviceInfo, select: () => void) => boolean;
 
-class NodeCharacteristic implements GattCharacteristic {
-  private readonly listenerMap = new Map<
-    (event: GattCharacteristicValueChangedEvent) => void,
-    (event: Event) => void
-  >();
-
-  private readonly native: BluetoothRemoteGATTCharacteristic;
-
-  constructor(native: BluetoothRemoteGATTCharacteristic) {
-    this.native = native;
+async function availableBluetooth() {
+  const path = '/sys/class/bluetooth';
+  if (process.platform === 'linux' &&
+    (!existsSync(path) || !readdirSync(path).some(name => /^hci\d+$/.test(name)))) {
+    throw new Error('未检测到 Linux 蓝牙控制器，请检查适配器和 BlueZ');
   }
-
-  get uuid(): string {
-    return this.native.uuid;
-  }
-
-  get properties(): GattCharacteristicProperties {
-    const native = this.native.properties;
-    return {
-      write: native.write,
-      writeWithoutResponse: native.writeWithoutResponse,
-      read: native.read,
-      notify: native.notify,
-    };
-  }
-
-  readValue(): Promise<DataView> {
-    return this.native
-      .readValue()
-      .then((v) => new DataView(v.buffer, v.byteOffset, v.byteLength));
-  }
-
-  writeValue(value: Uint8Array): Promise<void> {
-    return this.native.writeValue(value as BufferSource).then(() => undefined);
-  }
-
-  writeValueWithoutResponse(value: Uint8Array): Promise<void> {
-    return this.native.writeValueWithoutResponse(value as BufferSource).then(() => undefined);
-  }
-
-  startNotifications(): Promise<void> {
-    return this.native.startNotifications().then(() => undefined);
-  }
-
-  stopNotifications(): Promise<void> {
-    return this.native.stopNotifications().then(() => undefined);
-  }
-
-  addEventListener(
-    type: 'characteristicvaluechanged',
-    listener: (event: GattCharacteristicValueChangedEvent) => void,
-  ): void {
-    const handler = (event: Event) => {
-      const target = event.target as BluetoothRemoteGATTCharacteristic;
-      const value = target.value;
-      if (!value) return;
-      listener({ value: new DataView(value.buffer, value.byteOffset, value.byteLength) });
-    };
-    this.listenerMap.set(listener, handler);
-    this.native.addEventListener(type, handler);
-  }
-
-  removeEventListener(
-    type: 'characteristicvaluechanged',
-    listener: (event: GattCharacteristicValueChangedEvent) => void,
-  ): void {
-    const handler = this.listenerMap.get(listener);
-    if (handler) {
-      this.listenerMap.delete(listener);
-      this.native.removeEventListener(type, handler);
-    }
-  }
+  const { Bluetooth, getAdapters } = await import('webbluetooth');
+  if (!getAdapters().length) throw new Error('没有可用的蓝牙适配器');
+  if (!await new Bluetooth().getAvailability()) throw new Error('蓝牙适配器已关闭');
+  return Bluetooth;
 }
 
-class NodeService implements GattService {
-  private readonly native: BluetoothRemoteGATTService;
-
-  constructor(native: BluetoothRemoteGATTService) {
-    this.native = native;
-  }
-
-  get uuid(): string {
-    return this.native.uuid;
-  }
-
-  async getCharacteristic(uuid: string): Promise<GattCharacteristic> {
-    const char = await this.native.getCharacteristic(uuid);
-    return new NodeCharacteristic(char);
-  }
+class ScanTimeout extends Error {
+  constructor() { super('扫描超时，请确认风扇已开机并在附近'); }
 }
 
-class NodeServer implements GattServer {
-  private readonly native: BluetoothRemoteGATTServer;
-
-  constructor(native: BluetoothRemoteGATTServer) {
-    this.native = native;
-  }
-
-  get connected(): boolean {
-    return this.native.connected;
-  }
-
-  connect(): Promise<void> {
-    return this.native.connect().then(() => undefined);
-  }
-
-  disconnect(): void {
-    this.native.disconnect();
-  }
-
-  async getPrimaryService(uuid: string): Promise<GattService> {
-    const svc = await this.native.getPrimaryService(uuid);
-    return new NodeService(svc);
-  }
-
-  async getPrimaryServices(uuid?: string): Promise<GattService[]> {
-    const svcs = await this.native.getPrimaryServices(uuid);
-    return svcs.map((s) => new NodeService(s));
-  }
-}
-
-class NodeDevice implements GattDevice {
-  private readonly native: BluetoothDevice;
-
-  constructor(native: BluetoothDevice) {
-    this.native = native;
-  }
-
-  get name(): string | null {
-    return this.native.name ?? null;
-  }
-
-  get gatt(): GattServer {
-    if (!this.native.gatt) {
-      throw new Error('NodeDevice: gatt is not available');
-    }
-    return new NodeServer(this.native.gatt);
-  }
-
-  addEventListener(type: 'gattserverdisconnected', listener: () => void): void {
-    this.native.addEventListener(type, listener);
-  }
-
-  removeEventListener(type: 'gattserverdisconnected', listener: () => void): void {
-    this.native.removeEventListener(type, listener);
-  }
-}
+// webbluetooth 的底层适配器由进程共享，同时只能执行一次扫描。
+let scanning = false;
 
 export class NodeTransport implements GattTransport {
-  private readonly deviceFound?: DeviceFoundCallback;
-  private readonly windowSec: number;
-  private readonly totalTimeoutMs: number;
+  private readonly deviceFound?: DeviceFound;
+  private readonly timeoutMs: number;
+  private cancel?: () => void;
 
-  constructor(deviceFound?: DeviceFoundCallback, windowSec = 3, totalTimeoutMs = 15_000) {
+  constructor(deviceFound?: DeviceFound, timeoutMs = 15000) {
     this.deviceFound = deviceFound;
-    this.windowSec = windowSec;
-    this.totalTimeoutMs = totalTimeoutMs;
+    this.timeoutMs = timeoutMs;
   }
 
-  /**
-   * 循环扫描直到选中设备或总超时。
-   *
-   * 背景：SimpleBLE/WinRT 下进程内首次 scanStart 的 watcher 全程哑（收不到任何
-   * 广播，已用诊断脚本复现验证），必须 stopScan 后重新开始。因此每轮使用全新
-   * Bluetooth 实例开独立窗口，'no devices found' 时在总时限内立即重试。
-   *
-   * 注意：若 deviceFound 回调对命中设备返回 false（交互选择场景，见 CLI-4），
-   * 该窗口在超时后既 resolve 不了也 reject 不了（found=true 时 webbluetooth 不
-   * reject）——本循环不适用交互选择，交互流程需单独处理。
-   */
+  cancelRequest() { this.cancel?.(); }
+
   async requestDevice(options: RequestDeviceOptions): Promise<GattDevice> {
-    assertBluetoothAvailable();
-
-    const deviceFoundCb = this.deviceFound;
-    const buildOptions = (scanTimeSec: number) => ({
-      scanTime: scanTimeSec,
-      deviceFound: deviceFoundCb
-        ? (device: BluetoothDevice, selectFn: () => void) =>
-            deviceFoundCb({ id: device.id, name: device.name ?? null }, selectFn)
-        : undefined,
-    });
-
-    // Windows 需要每轮用全新 Bluetooth 实例绕开 WinRT 首次扫描哑窗问题（CLI-3）。
-    // Linux/macOS 则用单实例扫描，避免 SimpleBLE D-Bus cleanup 时重复卸载 match rule。
-    if (process.platform === 'win32') {
-      const deadline = Date.now() + this.totalTimeoutMs;
-      let lastError: unknown = new Error('requestDevice error: no devices found');
-      while (Date.now() < deadline) {
-        const remainingSec = Math.min(this.windowSec, (deadline - Date.now()) / 1000);
-        const bluetooth = new Bluetooth(buildOptions(remainingSec));
+    if (scanning) throw new Error('蓝牙扫描正在进行');
+    scanning = true;
+    const selected = Promise.withResolvers<BluetoothDevice | null>();
+    let active = true;
+    this.cancel = () => {
+      active = false;
+      selected.resolve(null);
+    };
+    try {
+      const Bluetooth = await availableBluetooth();
+      if (!active) throw new Error('已取消设备选择');
+      const deadline = performance.now() + this.timeoutMs;
+      // Windows 按三秒分段扫描。设备列表和用户选择一直保留到本次扫描结束。
+      while (performance.now() < deadline) {
+        const remaining = deadline - performance.now();
+        const scanTime = process.platform === 'win32' ? Math.min(3000, remaining) : remaining;
+        const scanner = new Bluetooth({
+          scanTime: scanTime / 1000,
+          deviceFound: (device, selectDevice) => {
+            if (!active) return false;
+            const select = () => {
+              if (!active) return;
+              selectDevice();
+              selected.resolve(device);
+            };
+            if (!this.deviceFound || this.deviceFound({ id: device.id, name: device.name ?? null }, select)) {
+              select();
+            }
+            return false;
+          },
+        });
+        const elapsed = Promise.withResolvers<undefined>();
+        const timer = setTimeout(() => elapsed.resolve(undefined), scanTime);
         try {
-          const device = await bluetooth.requestDevice(options);
-          return new NodeDevice(device);
-        } catch (e) {
-          lastError = e;
-          if (String(e) !== 'requestDevice error: no devices found') throw e;
+          const device = await Promise.race([scanner.requestDevice(options), selected.promise, elapsed.promise]);
+          if (device === null || !active) throw new Error('已取消设备选择');
+          if (device) return new WebBluetoothDevice(device);
+        } catch (error) {
+          if (error !== 'requestDevice error: no devices found') throw error;
+        } finally {
+          clearTimeout(timer);
+          scanner.cancelRequest();
         }
+        if (scanTime === remaining) break;
       }
-      throw lastError;
+      throw new ScanTimeout();
+    } finally {
+      active = false;
+      this.cancel = undefined;
+      scanning = false;
     }
-
-    const totalSec = Math.min(this.totalTimeoutMs / 1000, 60);
-    const bluetooth = new Bluetooth(buildOptions(totalSec));
-    const device = await bluetooth.requestDevice(options);
-    return new NodeDevice(device);
   }
+}
+
+export async function scanFans(windowSec = 5) {
+  const devices = new Map<string, FoundDeviceInfo>();
+  const scan = new NodeTransport(device => {
+    devices.set(device.id, device);
+    return false;
+  }, windowSec * 1000);
+  try {
+    await scan.requestDevice({ filters: [{ services: [MAIN_SERVICE] }] });
+  } catch (error) {
+    if (!(error instanceof ScanTimeout)) throw error;
+  }
+  return [...devices.values()];
 }

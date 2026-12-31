@@ -30,13 +30,13 @@ export const CTRL_GET_PAGE_SIZE = 0x0c;
 export const CTRL_GET_SN = 0x0f;
 
 /** 数据载荷类型——请求解锁 (1) */
-export const DATA_REQ_UNLOCK = 1;
+const DATA_REQ_UNLOCK = 1;
 /** 数据载荷类型——写入 Flash (2) */
-export const DATA_WRITE_FLASH = 2;
+const DATA_WRITE_FLASH = 2;
 /** 数据载荷类型——版本信息 (4) */
 export const DATA_VERSION = 4;
 /** 数据载荷类型——页大小 (5) */
-export const DATA_PAGE_SIZE = 5;
+const DATA_PAGE_SIZE = 5;
 /** 数据载荷类型——序列号 (10) */
 export const DATA_SN = 10;
 
@@ -49,41 +49,6 @@ export const DATA_SN = 10;
 export function buildControlPayload(command: number, needAck = false): Uint8Array {
   const ctrl = needAck ? (command | 0x80) : command;
   return new Uint8Array([ctrl & 0xff]);
-}
-
-/**
- * 解析控制响应——如果 payload 首字节是控制命令则返回命令值，否则返回 -1
- * @deprecated
- */
-export function parseCommand(payload: Uint8Array): number {
-  if (payload.length === 0) return -1;
-  const ctrl = payload[0]! & 0xff;
-  if (ctrl === CTRL_OK || ctrl === CTRL_NG) return ctrl;
-  if (
-    ctrl === CTRL_ENTER_DFU
-    || ctrl === CTRL_CHECK_IN_DFU
-    || ctrl === CTRL_START_UP
-    || ctrl === CTRL_END_UP
-    || ctrl === CTRL_RESET
-  )
-    return ctrl;
-  return -1;
-}
-
-/**
- * 判断是否是数据载荷
- * @deprecated
- */
-export function isDataPayload(payload: Uint8Array): boolean {
-  if (payload.length < 2) return false;
-  const type = (payload[0]! & 0xff) & 0x7f;
-  return (
-    type === DATA_VERSION
-    || type === DATA_SN
-    || type === DATA_PAGE_SIZE
-    || type === DATA_WRITE_FLASH
-    || type === DATA_REQ_UNLOCK
-  );
 }
 
 /**
@@ -142,12 +107,7 @@ export function parseVersion(payload: Uint8Array): string {
  */
 export function parseSnLittleEndian(payload: Uint8Array): number {
   if (payload.length < 5 || ((payload[0]! & 0xff) & 0x7f) !== DATA_SN) return -1;
-  return (
-    (payload[1]! & 0xff)
-    | ((payload[2]! & 0xff) << 8)
-    | ((payload[3]! & 0xff) << 16)
-    | ((payload[4]! & 0xff) << 24)
-  );
+  return new DataView(payload.buffer, payload.byteOffset, payload.byteLength).getUint32(1, true);
 }
 
 /**

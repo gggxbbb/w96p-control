@@ -1,8 +1,7 @@
 /**
  * BLE 分包协议
  *
- * 实现 WITRN DFU 分包协议（0x55 帧头 + 密钥加密 + CRC8 校验）。
- * 与官方 APK BlePackageProtocol 完全对齐。
+ * 用于封装查询指令和组装分段到达的通知。
  *
  * @deprecated DFU 模块将于未来版本移除，请勿在新代码中依赖。
  */
@@ -10,9 +9,9 @@
 import { calcCrc8, CRC8_TABLE, updateCrc8, CRC8_INIT } from './crc8.js';
 
 /** 帧头字节 (0x55) */
-export const PACKAGE_HEAD = 0x55;
+const PACKAGE_HEAD = 0x55;
 /** 单帧最大载荷字节数 */
-export const PACKAGE_MAX_PAYLOAD = 300;
+const PACKAGE_MAX_PAYLOAD = 300;
 
 /** 帧固定开销：HEAD(1) + KEY(1) + LEN(2) + CRC8(1) */
 const FRAME_FIXED_OVERHEAD = 5; // HEAD(1) + KEY(1) + LEN(2) + CRC8(1)

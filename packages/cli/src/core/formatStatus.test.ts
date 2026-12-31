@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import type { BleSnapshot } from '@gggxbbb/w96p-ble-sdk';
 import { formatStatusLines } from './formatStatus.js';
-import type { SessionState } from './session.js';
+import type { SessionState } from '@gggxbbb/w96p-ble-sdk';
 
 const connected: SessionState = {
   state: 'connected',
@@ -15,6 +15,7 @@ const connected: SessionState = {
 };
 
 const fullSnap: BleSnapshot = {
+  isCompatMode: false,
   fanSpeed: 50,
   timerRemainingSec: 754,
   natureWindOn: false,
@@ -69,7 +70,7 @@ describe('formatStatusLines', () => {
     expect(lines[1]).toContain('转速 50%');
     expect(lines[1]).toContain('自然风 关');
     expect(lines[1]).toContain('定时 12:34');
-    expect(lines[1]).toContain('关机延迟 60s');
+    expect(lines[1]).toContain('蓝牙休眠 60s');
     expect(lines[1]).toContain('降档 0');
     expect(lines[1]).toContain('Turbo 12s');
     expect(lines[2]).toContain('4.05V');
@@ -90,6 +91,7 @@ describe('formatStatusLines', () => {
 
   it('已连接但快照为空时全部占位', () => {
     const lines = formatStatusLines(connected, {});
+    expect(lines[0]).toContain('模式待确认');
     expect(lines[1]).toContain('转速 —');
     expect(lines[1]).toContain('定时 —');
     expect(lines[2]).toBe('电池 —');
@@ -99,12 +101,12 @@ describe('formatStatusLines', () => {
     expect(lines[5]).toContain('BLE_SN —');
   });
 
-  it('兼容模式显示 W66D 且电机电压占位', () => {
+  it('兼容模式显示模式名且电机电压占位', () => {
     const lines = formatStatusLines(
       { ...connected, isCompat: true },
-      fullSnap,
+      { ...fullSnap, isCompatMode: true },
     );
-    expect(lines[0]).toContain('兼容模式(W66D)');
+    expect(lines[0]).toContain('兼容模式');
     expect(lines[4]).toContain('—');
     expect(lines[4]).not.toContain('4.80V');
   });

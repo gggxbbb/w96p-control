@@ -1,4 +1,4 @@
-/// <reference types="web-bluetooth" />
+/// <reference types="web-bluetooth" preserve="true" />
 
 /**
  * Web Bluetooth transport adapter for the GATT transport abstraction.
@@ -17,14 +17,13 @@ import type {
 
 class WebBluetoothCharacteristic implements GattCharacteristic {
   private native: BluetoothRemoteGATTCharacteristic;
-  private listenerMap: Record<
-    string,
-    (event: GattCharacteristicValueChangedEvent) => void
-  >;
+  private readonly listenerMap = new Map<
+    (event: GattCharacteristicValueChangedEvent) => void,
+    (event: Event) => void
+  >();
 
   constructor(native: BluetoothRemoteGATTCharacteristic) {
     this.native = native;
-    this.listenerMap = {};
   }
 
   get uuid(): string {
@@ -37,7 +36,7 @@ class WebBluetoothCharacteristic implements GattCharacteristic {
       write: native.write,
       writeWithoutResponse: native.writeWithoutResponse,
       read: native.read,
-      notify: native.notify,
+      notify: native.notify || native.indicate,
     };
   }
 
@@ -67,13 +66,14 @@ class WebBluetoothCharacteristic implements GattCharacteristic {
     type: 'characteristicvaluechanged',
     listener: (event: GattCharacteristicValueChangedEvent) => void,
   ): void {
+    if (this.listenerMap.has(listener)) return;
     const handler = (event: Event) => {
       const target = event.target as BluetoothRemoteGATTCharacteristic;
       const value = target.value;
       if (!value) return;
       listener({ value: new DataView(value.buffer, value.byteOffset, value.byteLength) });
     };
-    this.listenerMap[String(listener)] = listener;
+    this.listenerMap.set(listener, handler);
     this.native.addEventListener(type, handler);
   }
 
@@ -81,15 +81,10 @@ class WebBluetoothCharacteristic implements GattCharacteristic {
     type: 'characteristicvaluechanged',
     listener: (event: GattCharacteristicValueChangedEvent) => void,
   ): void {
-    const key = String(listener);
-    const stored = this.listenerMap[key];
-    if (stored !== undefined) {
-      delete this.listenerMap[key];
-    }
-    // Web Bluetooth API requires the exact native listener to remove it.
-    // Because we wrap the listener, we can only clear all listeners of this type
-    // in this adapter. The SDK only attaches one listener per characteristic.
-    this.native.removeEventListener(type, () => {});
+    const handler = this.listenerMap.get(listener);
+    if (!handler) return;
+    this.native.removeEventListener(type, handler);
+    this.listenerMap.delete(listener);
   }
 }
 
@@ -108,9 +103,15 @@ class WebBluetoothService implements GattService {
     const char = await this.native.getCharacteristic(uuid);
     return new WebBluetoothCharacteristic(char);
   }
+
+  async getCharacteristics(): Promise<GattCharacteristic[]> {
+    return (await this.native.getCharacteristics()).map(char => new WebBluetoothCharacteristic(char));
+  }
 }
 
 class WebBluetoothServer implements GattServer {
+  // 浏览器可为同一设备复用原生对象。结束旧连接时只能操作自己持有的连接。
+  private static readonly owners = new WeakMap<BluetoothRemoteGATTServer, WebBluetoothServer>();
   private native: BluetoothRemoteGATTServer;
 
   constructor(native: BluetoothRemoteGATTServer) {
@@ -118,14 +119,19 @@ class WebBluetoothServer implements GattServer {
   }
 
   get connected(): boolean {
-    return this.native.connected;
+    return WebBluetoothServer.owners.get(this.native) === this && this.native.connected;
   }
 
-  connect(): Promise<void> {
-    return this.native.connect().then(() => undefined);
+  async connect(): Promise<void> {
+    const owner = WebBluetoothServer.owners.get(this.native);
+    if (owner && owner !== this && this.native.connected) throw new Error('当前设备已有活动连接');
+    WebBluetoothServer.owners.set(this.native, this);
+    await this.native.connect();
   }
 
   disconnect(): void {
+    if (WebBluetoothServer.owners.get(this.native) !== this) return;
+    WebBluetoothServer.owners.delete(this.native);
     this.native.disconnect();
   }
 
@@ -140,23 +146,21 @@ class WebBluetoothServer implements GattServer {
   }
 }
 
-class WebBluetoothDevice implements GattDevice {
+export class WebBluetoothDevice implements GattDevice {
   private native: BluetoothDevice;
+  readonly gatt: GattServer;
 
   constructor(native: BluetoothDevice) {
+    if (!native.gatt) throw new Error('设备无法提供 GATT 服务');
     this.native = native;
+    this.gatt = new WebBluetoothServer(native.gatt);
   }
 
   get name(): string | null {
     return this.native.name ?? null;
   }
 
-  get gatt(): GattServer {
-    if (!this.native.gatt) {
-      throw new Error('WebBluetoothDevice: gatt is not available');
-    }
-    return new WebBluetoothServer(this.native.gatt);
-  }
+  get id(): string { return this.native.id; }
 
   addEventListener(type: 'gattserverdisconnected', listener: () => void): void {
     this.native.addEventListener(type, listener);
@@ -169,7 +173,8 @@ class WebBluetoothDevice implements GattDevice {
 
 export class WebBluetoothTransport implements GattTransport {
   async requestDevice(options: RequestDeviceOptions): Promise<GattDevice> {
-    const device = await navigator.bluetooth.requestDevice(options as unknown as RequestDeviceOptions);
+    if (!globalThis.navigator?.bluetooth) throw new Error('当前环境无法使用网页蓝牙');
+    const device = await navigator.bluetooth.requestDevice(options);
     return new WebBluetoothDevice(device);
   }
 }

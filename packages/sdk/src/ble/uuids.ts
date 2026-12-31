@@ -1,11 +1,11 @@
 /**
  * BLE GATT 服务与特征 UUID
  *
- * W96P/W66D 风扇使用 4 个主要 GATT 服务：
+ * W96P/W66D 风扇的 5 个 GATT 服务
  *   - FFF0：主风扇控制（电源、定时、调速、自然风等）
  *   - FFD0：电源/电池监控
  *   - FFE0：自然风曲线
- *   - FEE0：DFU 固件升级 / 设备信息查询
+ *   - FEE0：固件版本和设备序列号
  *   - FFC0：蓝牙配置（v1.3+）
  */
 
@@ -17,7 +17,7 @@ export const SERVICES = {
   POWER: '0000ffd0-0000-1000-8000-00805f9b34fb',
   /** 自然风曲线服务 */
   NATURE: '0000ffe0-0000-1000-8000-00805f9b34fb',
-  /** DFU 固件升级 / 设备信息查询服务 */
+  /** 设备信息查询服务 */
   DFU: '0000fee0-0000-1000-8000-00805f9b34fb',
   /** v1.3+ 蓝牙名称/序列号配置服务（v1.5 废弃名称修改，v1.7+ 保留 BLE_SN 开关） */
   BLE_NAME: '0000ffc0-0000-1000-8000-00805f9b34fb',
@@ -33,7 +33,7 @@ export const CHARS = {
   FAN_SPEED: '0000fff3-0000-1000-8000-00805f9b34fb',
   /** 自然风开关 (FFF4) */
   NATURE_WIND: '0000fff4-0000-1000-8000-00805f9b34fb',
-  /** 关机延迟 (FFF5) */
+  /** 蓝牙自动休眠延时 (FFF5) */
   SHUTDOWN_DELAY: '0000fff5-0000-1000-8000-00805f9b34fb',
   /** 降档模式 (FFF6) */
   GEAR_DOWN_MODE: '0000fff6-0000-1000-8000-00805f9b34fb',
@@ -41,9 +41,9 @@ export const CHARS = {
   SPEED_CALIB: '0000fff7-0000-1000-8000-00805f9b34fb',
   /** v1.3+ Turbo 时间 (FFF8) */
   TURBO_TIME: '0000fff8-0000-1000-8000-00805f9b34fb',
-  /** v1.3+ Turbo 模式开关 (FFFC, v1.6+ 替代 FFFC) */
+  /** Turbo 模式开关 (FFFC) */
   TURBO_MODE: '0000fffc-0000-1000-8000-00805f9b34fb',
-  /** v1.3+ 临时关灯 (FFFA) */
+  /** v1.3+ 指示灯亮度 (FFFA) */
   LIGHT_OFF: '0000fffa-0000-1000-8000-00805f9b34fb',
   /** v1.5+ Turbo 剩余倒计时 (FFFB, 只读) */
   TURBO_COUNTDOWN: '0000fffb-0000-1000-8000-00805f9b34fb',
@@ -59,7 +59,7 @@ export const CHARS = {
   NATURE_CURVE: '0000ffe3-0000-1000-8000-00805f9b34fb',
   /** 自然风累计点数 (FFE1) */
   NATURE_WIND_SUM: '0000ffe1-0000-1000-8000-00805f9b34fb',
-  /** 自然风运行时长 (FFE2) */
+  /** 自然风计时原值 (FFE2) */
   NATURE_WIND_TIME: '0000ffe2-0000-1000-8000-00805f9b34fb',
   /** 自然风控制 (FFE4) */
   NATURE_WIND_CTRL: '0000ffe4-0000-1000-8000-00805f9b34fb',
@@ -71,13 +71,8 @@ export const CHARS = {
   DFU_NOTIFY: '0000fee2-0000-1000-8000-00805f9b34fb',
 } as const;
 
-/** v1.3+ 可选特征（旧固件不存在，发现时用 try/catch） */
-export const OPTIONAL_CHARS = [
-  CHARS.TURBO_TIME,
-  CHARS.TURBO_MODE,
-  CHARS.LIGHT_OFF,
-  CHARS.TURBO_COUNTDOWN,
-] as const;
+/** 缺失扩展服务时仍可使用基础风速控制。 */
+export const OPTIONAL_CHARS = Object.values(CHARS).filter(uuid => uuid !== CHARS.FAN_SPEED);
 
 /** 所有 GATT 服务 UUID 列表（用于 BLE 请求时声明 optionalServices） */
 export const ALL_OPTIONAL_SERVICES = Object.values(SERVICES);

@@ -1,140 +1,140 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { deleteDB } from 'idb';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { createStore } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { exportRecord, newDevice } from '../battery/records';
+import { createBatteryStore } from './batteryLearn';
 
-const storage = new Map<string, string>();
-Object.defineProperty(globalThis, 'localStorage', {
-  configurable: true,
-  value: {
-    getItem: (k: string) => storage.get(k) ?? null,
-    setItem: (k: string, v: string) => storage.set(k, v),
-    removeItem: (k: string) => storage.delete(k),
-    clear: () => storage.clear(),
-    key: (i: number) => [...storage.keys()][i] ?? null,
-    get length() { return storage.size; },
-  },
+const legacy = createStore(persist(() => ({ devices: {} }), { name: 'w96p-battery-learn-v2', skipHydration: true }));
+const serial = '123456';
+const db = 'w96p-battery-check';
+const original = {
+  ...newDevice(21500), cycleCount: 12, chargeEfficiency: 0.87,
+  chargeTransitions: [{ fromMv: 3650, toMv: 3651, mwh: 18 }],
+  dischargeTransitions: [{ fromMv: 3990, toMv: 3989, mwh: 12 }],
+};
+let store: ReturnType<typeof createBatteryStore>;
+
+beforeEach(() => {
+  legacy.setState({ devices: { [serial]: original, '112233': { ...newDevice(22200), chargeEfficiency: 0.72 } } });
+  store = createBatteryStore(db);
 });
 
-const { useBatteryLearnStore, buildCumulativeCurve } = await import('./batteryLearn');
-const SERIAL = 'abc', CAP = 18000;
+afterEach(async () => {
+  store.getState().close();
+  await deleteDB(db);
+  legacy.persist.clearStorage();
+});
 
-describe('battery learn (transitions)', () => {
-  beforeEach(() => { storage.clear(); useBatteryLearnStore.setState({ devices: {}, dialogOpen: false }); });
+it('多设备迁移回读成功，重新打开后只使用已迁移的记录', async () => {
+  await store.getState().load();
+  expect(store.getState().devices).toEqual(legacy.getState().devices);
+  expect(store.getState().archives).toHaveLength(2);
+  await store.getState().setChargeEfficiency(serial, 0.78);
+  store.getState().close();
+  store = createBatteryStore(db);
+  await store.getState().load();
+  expect(store.getState().devices[serial].chargeEfficiency).toBe(0.78);
+  expect(store.getState().archives).toHaveLength(2);
+  await legacy.persist.rehydrate();
+  expect(legacy.getState().devices).toMatchObject({ [serial]: original });
+});
 
-  it('首次进入初始化方向，不产生转移', () => {
-    useBatteryLearnStore.getState().tick(SERIAL, CAP, 3700, 1000, false, 60, 1000);
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.pendingFromMv).toBe(3700);
-    expect(d.dischargeTransitions).toHaveLength(0);
-  });
+it('空数据库可按导出文件恢复记录，添加同一设备不会覆盖现有记录', async () => {
+  legacy.persist.clearStorage();
+  const api = store.getState();
+  const json = exportRecord(serial, original);
+  await expect(api.addFromFile('{}')).rejects.toThrow('一台设备');
+  await expect(api.addFromFile(JSON.stringify({ [serial]: original, '112233': original }))).rejects.toThrow('一台设备');
+  await expect(api.addFromFile(json)).resolves.toBe(serial);
+  await api.setChargeEfficiency(serial, 0.78);
+  await expect(api.addFromFile(json)).rejects.toThrow('已有设备');
+  api.close();
+  store = createBatteryStore(db);
+  await store.getState().load();
+  expect(store.getState().devices).toEqual({ [serial]: { ...original, chargeEfficiency: 0.78 } });
+  expect(store.getState().archives).toHaveLength(0);
+});
 
-  it('同 mV 累积不产生转移', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    t(SERIAL, CAP, 3700, 1000, false, 60, 1000);
-    t(SERIAL, CAP, 3700, 1000, false, 60, 2000);
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.dischargeTransitions).toHaveLength(0);
-    expect(d.pendingMwh).toBeGreaterThan(0);
-  });
+it('容量变更和重置保存副本，允许按设备和容量恢复', async () => {
+  const api = store.getState();
+  await api.tick({ serial, capacity: 24000, voltageMv: 3750, charging: false, currentMa: 120, now: 1000 });
+  const copy = store.getState().archives[0];
+  expect(copy).toMatchObject({ data: original, reason: '容量变化' });
+  await expect(api.restore('112233', copy.id)).rejects.toThrow('备份');
+  await expect(api.restore(serial, copy.id, 24000)).rejects.toThrow('容量');
+  await api.resetDevice(serial);
+  expect(store.getState().devices[serial]).toBeUndefined();
+  await api.restore(serial, copy.id, 21500);
+  expect(store.getState().devices[serial]).toEqual(original);
+});
 
-  it('mV 变化产生转移 (from→to)', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    t(SERIAL, CAP, 3700, 1000, false, 60, 1000);  // init 3700
-    t(SERIAL, CAP, 3699, 1000, false, 60, 2000);  // → 3699
+it('空对象、错序列号、版本、单位或字段损坏时保持原记录', async () => {
+  const api = store.getState();
+  await api.load();
+  for (const json of [
+    '{}', 'null', '[]', '{', exportRecord('112233', original), JSON.stringify(original),
+    JSON.stringify({ [serial]: { ...original, _version: 1 } }),
+    JSON.stringify({ [serial]: { ...original, chargeEfficiency: 92 } }),
+    JSON.stringify({ [serial]: { ...original, chargeTransitions: [{ fromMv: 3.2, toMv: 3.3, mwh: 5 }] } }),
+    JSON.stringify({ [serial]: { ...original, dischargeTransitions: [{ fromMv: 3980, toMv: 3979, mwh: -1 }] } }),
+  ]) {
+    await expect(api.importData(serial, json, 'replace')).rejects.toThrow();
+    await expect(api.importData(serial, json, 'merge')).rejects.toThrow();
+  }
+  expect(store.getState().devices).toEqual(legacy.getState().devices);
+  expect(store.getState().archives).toHaveLength(2);
+});
 
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.dischargeTransitions).toHaveLength(1);
-    expect(d.dischargeTransitions[0]!.fromMv).toBe(3700);
-    expect(d.dischargeTransitions[0]!.toMv).toBe(3699);
-    expect(d.dischargeTransitions[0]!.mwh).toBeGreaterThan(0);
-  });
+it('同时合并两种记录，重复导入保持结果一致，覆盖导入保留副本', async () => {
+  const incoming = {
+    ...original, chargeEfficiency: 0.8, cycleCount: 15,
+    chargeTransitions: [...original.chargeTransitions, ...original.chargeTransitions],
+    dischargeTransitions: [{ fromMv: 4050, toMv: 4049, mwh: 7 }],
+  };
+  const json = exportRecord(serial, incoming);
+  const api = store.getState();
+  await api.importData(serial, json, 'merge');
+  const merged = store.getState().devices[serial];
+  expect(merged).toMatchObject({ cycleCount: 15, chargeEfficiency: 0.87 });
+  expect(merged.chargeTransitions).toHaveLength(2);
+  expect(merged.chargeTransitions.slice(merged.chargeStart)).toEqual(original.chargeTransitions);
+  expect(merged.dischargeTransitions).toHaveLength(2);
+  await api.importData(serial, json, 'merge');
+  expect(store.getState().devices[serial]).toEqual(merged);
+  await api.importData(serial, json, 'replace');
+  expect(store.getState().devices[serial]).toEqual(incoming);
+  expect(store.getState().archives[0].data).toEqual(merged);
+});
 
-  it('电压跳变 (jitter 跳过中间 mV) 直接记录 from→to', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    t(SERIAL, CAP, 3703, 1000, false, 60, 1000);
-    t(SERIAL, CAP, 3700, 1000, false, 60, 2000);  // 跳过 3702, 3701
+it('空闲时只在容量实际变化时归档，重复读取可安全恢复', async () => {
+  const api = store.getState();
+  await api.observeCapacity(serial, 21500);
+  await expect(api.observeCapacity(serial, 0)).rejects.toThrow();
+  expect(store.getState().archives).toHaveLength(2);
+  await api.observeCapacity(serial, 22000);
+  await api.observeCapacity(serial, 22000);
+  expect(store.getState().archives).toHaveLength(3);
+  expect(store.getState().devices[serial]).toEqual(newDevice(22000));
+  api.close();
+  store = createBatteryStore(db);
+  await store.getState().load();
+  const copy = store.getState().archives[0];
+  expect(copy).toMatchObject({ serial, data: original, reason: '容量变化' });
+  await store.getState().restore(serial, copy.id);
+  expect(store.getState().devices[serial]).toEqual(original);
+});
 
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.dischargeTransitions).toHaveLength(1);
-    const tr = d.dischargeTransitions[0]!;
-    expect(tr.fromMv).toBe(3703);
-    expect(tr.toMv).toBe(3700);
-    expect(tr.mwh).toBeGreaterThan(0);
-  });
-
-  it('方向反转丢弃 pending', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    t(SERIAL, CAP, 3700, 1000, false, 60, 1000);   // → 3700
-    t(SERIAL, CAP, 3699, 1000, false, 60, 2000);   // → 转 (3700→3699)
-    t(SERIAL, CAP, 3701, 1000, false, 60, 3000);   // 反转 → 丢弃 3699→3701 pending
-    t(SERIAL, CAP, 3702, 1000, false, 60, 4000);   // → 转 (3701→3702)
-
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.dischargeTransitions).toHaveLength(2);
-    expect(d.dischargeTransitions[0]!.fromMv).toBe(3700);
-    expect(d.dischargeTransitions[0]!.toMv).toBe(3699);
-    expect(d.dischargeTransitions[1]!.fromMv).toBe(3701);
-    expect(d.dischargeTransitions[1]!.toMv).toBe(3702);
-  });
-
-  it('充放电状态变更+同mV → 丢弃pending', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    t(SERIAL, CAP, 3700, 1000, false, 60, 1000);   // 放电, pending 起始
-    t(SERIAL, CAP, 3700, 1000, true, 50, 2000);     // 充电, 同mV → 丢弃放电pending
-    t(SERIAL, CAP, 3701, 1000, true, 50, 3000);     // 充电, mV变化 → 提交充电转移
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.chargeTransitions).toHaveLength(1);
-    expect(d.chargeTransitions[0]!.fromMv).toBe(3700);
-    expect(d.dischargeTransitions).toHaveLength(0);
-  });
-
-  it('充放电状态变更+跨mV → 旧状态提交', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    t(SERIAL, CAP, 3700, 1000, false, 60, 1000);   // 放电, pending 起始
-    t(SERIAL, CAP, 3699, 1000, false, 60, 2000);    // 放电, mV变 → 提交 (3700→3699)
-    t(SERIAL, CAP, 3698, 1000, false, 60, 3000);    // 放电, mV变 → 提交 (3699→3698), pending 归零
-    t(SERIAL, CAP, 3699, 500, true, 50, 4000);      // 充电+跨mV → 旧pending=0, 当前delta归新pending
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.dischargeTransitions).toHaveLength(3);
-    expect(d.dischargeTransitions[2]!.fromMv).toBe(3698);
-    expect(d.dischargeTransitions[2]!.toMv).toBe(3699);
-    expect(d.pendingIsCharging).toBe(true);
-  });
-
-  it('充电写入 chargeTransitions', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    t(SERIAL, CAP, 3800, 500, true, 40, 1000);
-    t(SERIAL, CAP, 3801, 500, true, 40, 2000);
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.chargeTransitions).toHaveLength(1);
-    expect(d.dischargeTransitions).toHaveLength(0);
-  });
-
-  it('满充检测', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    for (let mv = 4000; mv >= 3700; mv--) t(SERIAL, CAP, mv, 2000, false, 60, (4000 - mv) * 100);
-    for (let mv = 3701; mv <= 4100; mv++) t(SERIAL, CAP, mv, 500, true, 50, 50000 + mv * 100);
-    t(SERIAL, CAP, 4170, 100, true, 99, 120000);
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.cycleCount).toBe(1);
-  });
-
-  it('累积曲线可构建', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    for (let mv = 4000; mv >= 3700; mv--) t(SERIAL, CAP, mv, 2000, false, 60, (4000 - mv) * 100);
-    const d = useBatteryLearnStore.getState().devices[SERIAL]!;
-    expect(d.dischargeTransitions.length).toBeGreaterThan(0);
-    const curve = buildCumulativeCurve(d.dischargeTransitions, CAP);
-    expect(curve.length).toBeGreaterThan(0);
-  });
-
-  it('reset / 导出 / 导入', () => {
-    const t = useBatteryLearnStore.getState().tick;
-    t(SERIAL, CAP, 3700, 1000, false, 60, 1000);
-    t(SERIAL, CAP, 3699, 1000, false, 60, 2000);
-    const j = useBatteryLearnStore.getState().exportData(SERIAL);
-    expect(j).toBeTruthy();
-    const r = useBatteryLearnStore.getState().importData('xyz', j!);
-    expect(r.ok).toBe(true);
-    useBatteryLearnStore.getState().resetDevice(SERIAL);
-    expect(useBatteryLearnStore.getState().devices[SERIAL]).toBeUndefined();
-  });
+it('迁移遇到不完整的旧记录会停止，原记录可读取，修复后可重新迁移', async () => {
+  const damaged = { [serial]: original, '112233': { _version: 2 } };
+  legacy.setState({ devices: damaged });
+  await expect(store.getState().load()).rejects.toThrow();
+  expect(store.getState().ready).toBe(false);
+  await legacy.persist.rehydrate();
+  expect(legacy.getState().devices).toEqual(damaged);
+  legacy.setState({ devices: { [serial]: original } });
+  store = createBatteryStore(db);
+  await store.getState().load();
+  expect(store.getState().devices).toEqual({ [serial]: original });
+  expect(store.getState().archives).toHaveLength(1);
 });

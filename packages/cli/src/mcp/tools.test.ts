@@ -3,10 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { registerBuiltinCommands } from '../core/commands.js';
 import { commandForToolName, toolArgsToTokens, toolListFromRegistry } from './tools.js';
-
-registerBuiltinCommands();
 
 describe('toolListFromRegistry', () => {
   const tools = toolListFromRegistry();
@@ -14,7 +11,7 @@ describe('toolListFromRegistry', () => {
 
   it('设备命令与会话命令一一对应为 fan_ 前缀工具', () => {
     for (const name of [
-      'fan_connect', 'fan_disconnect', 'fan_rescan', 'fan_status',
+      'fan_connect', 'fan_disconnect', 'fan_rescan', 'fan_scan', 'fan_status',
       'fan_speed', 'fan_gear', 'fan_timer', 'fan_delay', 'fan_nature',
       'fan_geardown', 'fan_calib', 'fan_battcap', 'fan_powswitch',
       'fan_turbo', 'fan_turbotime', 'fan_light', 'fan_blename', 'fan_blesn',
@@ -66,5 +63,9 @@ describe('toolArgsToTokens', () => {
     const speed = commandForToolName('fan_speed')!;
     expect(toolArgsToTokens(speed, { pct: 80 })).toEqual(['80']);
     expect(() => toolArgsToTokens(speed, {})).toThrow('缺少参数');
+    expect(() => toolArgsToTokens(turbo, { on: 'false' })).toThrow('布尔值');
+    expect(() => toolArgsToTokens(speed, { pct: 1.1 })).toThrow('整数');
+    expect(() => toolArgsToTokens(speed, { pct: 101 })).toThrow('超出范围');
+    expect(() => toolArgsToTokens(speed, { pct: 1, speed: 2 })).toThrow('未知参数');
   });
 });

@@ -1,42 +1,27 @@
-import { StrictMode, lazy, Suspense } from 'react';
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { RouterProvider } from 'react-router-dom';
+import { router } from './app/router';
+import { pauseLearning, useBatteryLearnStore } from './stores/batteryLearn';
 import { useSettingsStore } from './stores/settings';
-import { isBlacklisted } from './lib/browserBlacklist';
-import 'react-grid-layout/css/styles.css';
+import { reportError } from './stores/toast';
+import { registerUpdates } from './stores/update';
 import './styles.css';
 
-const theme = useSettingsStore.getState().theme;
-document.documentElement.dataset.theme = theme;
-
-const rootEl = document.getElementById('root')!;
-const blacklisted = isBlacklisted();
-
-// 同步快路径：内置浏览器 WebView 或没有 Web Bluetooth API → 跳过全量 App 加载
-if (blacklisted || !navigator.bluetooth) {
-  const reason = blacklisted
-    ? '当前浏览器为内置浏览器（如微信 / QQ 等），WebView 内核功能受限，不支持 Web Bluetooth。请使用系统自带浏览器打开此页面。'
-    : undefined;
-
-  const IncompatibleScreen = lazy(async () => {
-    const m = await import('./components/IncompatibleScreen');
-    return { default: () => <m.IncompatibleScreen reason={reason} /> };
-  });
-
-  createRoot(rootEl).render(
-    <StrictMode>
-      <Suspense fallback={null}>
-        <IncompatibleScreen />
-      </Suspense>
-    </StrictMode>,
-  );
-} else {
-  // 正常路径：API 存在，异步检查 getAvailability
-  const App = lazy(() => import('./components/AppRoot'));
-  createRoot(rootEl).render(
-    <StrictMode>
-      <Suspense fallback={null}>
-        <App />
-      </Suspense>
-    </StrictMode>,
-  );
+const dark = window.matchMedia('(prefers-color-scheme: dark)');
+function setTheme() {
+  const { theme } = useSettingsStore.getState();
+  const value = theme === 'system' ? (dark.matches ? 'dark' : 'light') : theme;
+  document.documentElement.dataset.theme = value;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', value === 'dark' ? '#101d21' : '#f2f6f7');
 }
+
+setTheme();
+useSettingsStore.subscribe(setTheme);
+dark.addEventListener('change', setTheme);
+void useBatteryLearnStore.getState().load().catch(pauseLearning);
+void registerUpdates().catch(reportError);
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode><RouterProvider router={router} /></StrictMode>,
+);

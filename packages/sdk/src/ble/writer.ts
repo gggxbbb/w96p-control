@@ -1,144 +1,97 @@
-/**
- * GATT 写入队列
- *
- * 所有用户写操作通过此队列串行化，由 {@link GattScheduler} 调度执行。
- * 处理自然风/风扇写入冲突（写入转速前自动关闭自然风）。
- */
-
-import type { PowReg } from './commands.js';
-import { cmd, encodeCmd } from './commands.js';
-import type { GattCharacteristic } from './transport.js';
-import type { GattScheduler } from './scheduler.js';
+import { integer, REGISTER_LOCK } from './capabilities.js';
+import { cmd, encodeCmd, type PowReg } from './commands.js';
 import type { BleMetricsCollector } from './metrics.js';
+import { readRegister } from './parsers.js';
+import type { GattScheduler } from './scheduler.js';
+import type { GattCharacteristic } from './transport.js';
+import { CHARS } from './uuids.js';
 
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+export function registerValue(view: DataView, reg: PowReg, offset: number, width: number, value: number) {
+  const current = readRegister(view, reg);
+  integer(offset, 0, 7, '位偏移');
+  integer(width, 1, 8 - offset, '位宽');
+  const mask = (1 << width) - 1;
+  integer(value, 0, mask, '寄存器字段');
+  return (current & ~(mask << offset)) | (value << offset);
+}
+
+/** 只允许已取得真机回读证据的型号和固件使用寄存器写入。 */
+const verifiedRegisters = new Set<string>();
 
 export class WriteQueue {
-  private scheduler: GattScheduler | null = null;
+  private scheduler?: GattScheduler;
+  private metrics?: BleMetricsCollector;
   private natureWindOn = false;
-  private _natureChar: GattCharacteristic | null = null;
-  private regChar: GattCharacteristic | null = null;
-  private metrics: BleMetricsCollector | null = null;
+  private nature?: GattCharacteristic;
+  private register?: GattCharacteristic;
+  private profile?: string;
 
-  /** 绑定调度器，此后所有写入通过调度器的高优写队列执行 */
-  bindScheduler(s: GattScheduler, metrics?: BleMetricsCollector): void {
-    this.scheduler = s;
-    if (metrics) this.metrics = metrics;
+  bindScheduler(scheduler: GattScheduler, metrics?: BleMetricsCollector) {
+    this.scheduler = scheduler;
+    this.metrics = metrics;
   }
 
-  get natureChar(): GattCharacteristic | null {
-    return this._natureChar;
+  get natureChar() { return this.nature ?? null; }
+  isNatureWindOn() { return this.natureWindOn; }
+  setNatureWindChar(char: GattCharacteristic) { this.nature = char; }
+  setNatureWindOn(on: boolean) { this.natureWindOn = on; }
+  setRegChar(char: GattCharacteristic, profile?: string) {
+    this.register = char;
+    this.profile = profile;
   }
 
-  isNatureWindOn(): boolean {
-    return this.natureWindOn;
-  }
-
-  setNatureWindChar(c: GattCharacteristic) {
-    this._natureChar = c;
-  }
-
-  setRegChar(c: GattCharacteristic) {
-    this.regChar = c;
-  }
-
-  setNatureWindOn(on: boolean) {
-    this.natureWindOn = on;
-  }
-
-  /** 将写任务提交到调度器的高优写队列 */
   enqueue<T>(task: () => Promise<T>): Promise<T> {
-    if (!this.scheduler) throw new Error('WriteQueue: scheduler 未绑定');
-    return new Promise<T>((resolve, reject) => {
-      this.scheduler!.enqueueWrite(async () => {
-        try {
-          resolve(await task());
-        } catch (e) {
-          reject(e);
-        }
-      });
-    });
+    if (!this.scheduler) return Promise.reject(new Error('写入队列尚未绑定设备'));
+    return this.scheduler.enqueueWrite(task);
   }
 
-  /**
-   * 直接 GATT 写入（含重试），不经过调度器
-   * @param char - 目标 GATT 特征
-   * @param data - 写入数据
-   * @param retries - 最大重试次数
-   */
-  async rawWrite(
-    char: GattCharacteristic,
-    data: Uint8Array,
-    retries = 3,
-  ): Promise<void> {
-    const hex = Array.from(data).map(b => b.toString(16).padStart(2, '0')).join(' ');
-    const charId = char.uuid.slice(4, 8);
-    const t0 = performance.now();
-    for (let i = 0; i < retries; i++) {
-      try {
-        console.log('[BLE] 写入 ' + charId + ' (' + data.length + 'B): ' + hex);
-        if (char.properties.writeWithoutResponse) {
-          await char.writeValueWithoutResponse(data);
-        } else {
-          await char.writeValue(data);
-        }
-        this.metrics?.recordOp({
-          ts: t0, type: 'write', charId, size: data.length,
-          duration: Math.round(performance.now() - t0),
-        });
-        return;
-      } catch (e) {
-        if (i === retries - 1) {
-          console.log('[BLE] rawWrite 最终失败（已重试' + retries + '次）:', e);
-          this.metrics?.recordOp({
-            ts: t0, type: 'write', charId, size: data.length,
-            duration: Math.round(performance.now() - t0),
-            error: String(e instanceof Error ? e.message : e),
-          });
-          throw e;
-        }
-        await sleep(200);
-      }
+  /** 供同一写入任务中的多个步骤使用。 */
+  async rawWrite(char: GattCharacteristic, data: Uint8Array, _retries?: number): Promise<void> {
+    if (this.scheduler?.getStats().current !== 'write') throw new Error('操作需要进入写入队列');
+    if (char.uuid === CHARS.POWER_CONFIG && !verifiedRegisters.has(this.profile ?? '')) {
+      throw new Error(REGISTER_LOCK);
+    }
+    const ts = performance.now();
+    const op = { ts, type: 'write' as const, charId: char.uuid.slice(4, 8), size: data.byteLength };
+    try {
+      if (char.properties.writeWithoutResponse) await char.writeValueWithoutResponse(data);
+      else if (char.properties.write) await char.writeValue(data);
+      else throw new Error('设备特征不支持写入');
+      this.metrics?.recordOp({ ...op, duration: performance.now() - ts });
+    } catch (error) {
+      this.metrics?.recordOp({ ...op, duration: performance.now() - ts, error: String(error) });
+      throw error;
     }
   }
 
-  /**
-   * 写入风扇转速，自动处理自然风冲突
-   * @param char - FFF3 特征
-   * @param pct - 转速百分比 0-100
-   */
-  async writeFanSpeed(
-    char: GattCharacteristic,
-    pct: number,
-  ): Promise<void> {
+  async writeFanSpeed(char: GattCharacteristic, pct: number) {
+    integer(pct, 0, 100, '风速');
     await this.enqueue(async () => {
-      if (this.natureWindOn && this._natureChar) {
-        await this.rawWrite(this._natureChar, new Uint8Array([0]));
-        await sleep(100);
+      if (this.natureWindOn && this.nature) {
+        await this.rawWrite(this.nature, Uint8Array.of(0));
+        await new Promise(resolve => setTimeout(resolve, 100));
         this.natureWindOn = false;
       }
-      await this.rawWrite(char, new Uint8Array([pct]));
+      await this.rawWrite(char, Uint8Array.of(pct));
     });
   }
 
-  /**
-   * 写入电源寄存器位
-   * @param reg - 寄存器编号
-   * @param bit - 位偏移
-   * @param value - 目标值
-   */
-  async writeRegisterBit(
-    reg: PowReg,
-    bit: number,
-    value: boolean,
-  ): Promise<void> {
-    if (!this.regChar) throw new Error('regChar 未设置');
+  writeRegisterBit(reg: PowReg, bit: number, value: boolean) {
+    return this.writeRegisterField(reg, bit, 1, Number(value));
+  }
+
+  async writeRegisterField(reg: PowReg, offset: number, width: number, value: number) {
+    const char = this.register;
+    if (!char || char.uuid !== CHARS.POWER_CONFIG || !verifiedRegisters.has(this.profile ?? '')) {
+      throw new Error(REGISTER_LOCK);
+    }
     await this.enqueue(async () => {
-      const curBuf = await this.regChar!.readValue();
-      const cur = new DataView(curBuf.buffer).getUint8(0);
-      const mask = 1 << bit;
-      const next = value ? (cur | mask) : (cur & ~mask);
-      await this.rawWrite(this.regChar!, encodeCmd(cmd.setRegister(reg, next)));
+      const before = await char.readValue();
+      const next = registerValue(before, reg, offset, width, value);
+      await this.rawWrite(char, encodeCmd(cmd.setRegister(reg, next)));
+      if (this.scheduler?.getStats().current !== 'write') throw new Error('连接已结束');
+      const after = await char.readValue();
+      if (readRegister(after, reg) !== next) throw new Error('电源配置回读不一致');
     });
   }
 }

@@ -5,11 +5,9 @@
  * 处理函数只依赖 CommandContext，不感知渲染层或 MCP 协议。
  */
 
-import { POW_SWITCHES } from '@gggxbbb/w96p-ble-sdk';
-import type { IBleManager } from '@gggxbbb/w96p-ble-sdk';
-import type { DeviceSession } from './session.js';
+import { MAX_TIMER_SECONDS, REGISTER_LOCK, type DeviceSession, type IBleManager } from '@gggxbbb/w96p-ble-sdk';
 import { formatStatusLines } from './formatStatus.js';
-import { scanFans } from './scan.js';
+import { scanFans } from './nodeTransport.js';
 
 export interface CommandContext {
   session: DeviceSession;
@@ -40,11 +38,7 @@ export interface Command {
   execute(args: string[], ctx: CommandContext): Promise<void> | void;
 }
 
-const registry = new Map<string, Command>();
-
-export function registerCommand(cmd: Command): void {
-  registry.set(cmd.name, cmd);
-}
+const registry = createRegistry();
 
 export function listCommands(): Command[] {
   return [...registry.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -62,6 +56,8 @@ export async function executeLine(line: string, ctx: CommandContext): Promise<vo
     return;
   }
   try {
+    const specs = cmd.args ?? [];
+    if (args.length > specs.length && !specs.at(-1)?.rest) throw new Error('参数过多，请使用 ' + cmd.usage);
     await cmd.execute(args, ctx);
   } catch (e) {
     ctx.log(`错误: ${e instanceof Error ? e.message : String(e)}`);
@@ -90,12 +86,12 @@ function requireConnected(ctx: CommandContext): IBleManager {
 
 /* ── 内置命令 ── */
 
-let builtinsRegistered = false;
-
-/** 注册内置命令（幂等） */
-export function registerBuiltinCommands(): void {
-  if (builtinsRegistered) return;
-  builtinsRegistered = true;
+function createRegistry(): ReadonlyMap<string, Command> {
+  const commands = new Map<string, Command>();
+  function registerCommand(cmd: Command) {
+    if (commands.has(cmd.name)) throw new Error('命令名称重复 ' + cmd.name);
+    commands.set(cmd.name, cmd);
+  }
 
   /* ── 会话 ── */
 
@@ -139,9 +135,9 @@ export function registerBuiltinCommands(): void {
 
   registerCommand({
     name: 'connect',
-    usage: 'connect',
+    usage: 'connect [名称]',
     description: '扫描并连接设备',
-    args: [{ name: 'name', type: 'string', required: false, description: '按名称子串匹配设备' }],
+    args: [{ name: 'name', type: 'string', required: false, rest: true, description: '按名称子串匹配设备' }],
     execute: async (_args, ctx) => {
       if (ctx.session.sessionState.connected) {
         ctx.log('已处于连接状态');
@@ -151,7 +147,7 @@ export function registerBuiltinCommands(): void {
         ctx.log('正在连接中…');
         return;
       }
-      await ctx.connectDevice(_args[0]);
+      await ctx.connectDevice(_args.length ? _args.join(' ') : undefined);
     },
   });
 
@@ -160,7 +156,7 @@ export function registerBuiltinCommands(): void {
     usage: 'disconnect',
     description: '断开当前连接',
     execute: (_args, ctx) => {
-      if (!ctx.session.sessionState.connected) {
+      if (ctx.session.sessionState.state === 'idle') {
         ctx.log('未连接');
         return;
       }
@@ -202,7 +198,7 @@ export function registerBuiltinCommands(): void {
     });
   }
 
-  /* ── T1 调速与定时 ── */
+  // 调速与定时
 
   registerCommand({
     name: 'speed',
@@ -224,7 +220,7 @@ export function registerBuiltinCommands(): void {
     execute: async (args, ctx) => {
       const gear = parseIntRange(args[0], 0, 4, 'gear <0-4>') as 0 | 1 | 2 | 3 | 4;
       await requireConnected(ctx).writeGear(gear);
-      ctx.log(`档位 → ${gear}`);
+      ctx.log(ctx.session.snapshot.gear === undefined ? '已发送档位指令 ' + gear : '已确认档位 ' + gear);
     },
   });
 
@@ -232,9 +228,9 @@ export function registerBuiltinCommands(): void {
     name: 'timer',
     usage: 'timer <秒>',
     description: '设置定时（秒），0=取消',
-    args: [{ name: 'sec', type: 'int', required: true, min: 0, max: 65535 }],
+    args: [{ name: 'sec', type: 'int', required: true, min: 0, max: MAX_TIMER_SECONDS }],
     execute: async (args, ctx) => {
-      const sec = parseIntRange(args[0], 0, 65535, 'timer <秒>');
+      const sec = parseIntRange(args[0], 0, MAX_TIMER_SECONDS, 'timer <秒>');
       await requireConnected(ctx).writeTimer(sec);
       ctx.log(sec === 0 ? '定时已取消' : `定时 → ${sec}s`);
     },
@@ -243,12 +239,12 @@ export function registerBuiltinCommands(): void {
   registerCommand({
     name: 'delay',
     usage: 'delay <秒>',
-    description: '设置关机延迟（秒）',
-    args: [{ name: 'sec', type: 'int', required: true, min: 0, max: 65535 }],
+    description: '蓝牙自动休眠延时，0 表示永不休眠，非零至少 10 秒',
+    args: [{ name: 'sec', type: 'int', required: true, min: 0, max: MAX_TIMER_SECONDS }],
     execute: async (args, ctx) => {
-      const sec = parseIntRange(args[0], 0, 65535, 'delay <秒>');
+      const sec = parseIntRange(args[0], 0, MAX_TIMER_SECONDS, 'delay <秒>');
       await requireConnected(ctx).writeShutdownDelay(sec);
-      ctx.log(`关机延迟 → ${sec}s`);
+      ctx.log('已确认蓝牙休眠时间 ' + ctx.session.snapshot.shutdownDelaySec + ' 秒');
     },
   });
 
@@ -264,7 +260,7 @@ export function registerBuiltinCommands(): void {
     },
   });
 
-  /* ── T2 电源与校准 ── */
+  // 电源与校准
 
   registerCommand({
     name: 'geardown',
@@ -321,23 +317,15 @@ export function registerBuiltinCommands(): void {
   registerCommand({
     name: 'powswitch',
     usage: `powswitch <开关名> <on|off>`,
-    description: '电源寄存器开关（见 POW_SWITCHES）',
+    description: REGISTER_LOCK,
     args: [
       { name: 'key', type: 'string', required: true, description: 'POW_SWITCHES 开关名' },
       { name: 'on', type: 'bool', required: true },
     ],
-    execute: async (args, ctx) => {
-      const def = POW_SWITCHES.find((s) => s.key === args[0]);
-      if (!def) {
-        throw new Error(`未知开关: ${args[0] ?? '(空)'}。可用: ${POW_SWITCHES.map((s) => s.key).join(' ')}`);
-      }
-      const on = parseBool(args[1], `powswitch ${def.key} <on|off>`);
-      await requireConnected(ctx).writePowSwitch(def.reg, def.bit, on, def.inverted ?? false);
-      ctx.log(`${def.label}(${def.key}) → ${on ? '开' : '关'}`);
-    },
+    execute: () => { throw new Error(REGISTER_LOCK); },
   });
 
-  /* ── T3 固件可选功能 ── */
+  // 固件可选功能
 
   registerCommand({
     name: 'turbo',
@@ -349,21 +337,21 @@ export function registerBuiltinCommands(): void {
       const m = requireConnected(ctx);
       if (!m.writeTurbo) throw new Error('固件不支持 Turbo（需要 v1.3+）');
       await m.writeTurbo(on);
-      ctx.log(`Turbo → ${on ? '开' : '关'}`);
+      ctx.log((ctx.session.snapshot.capabilities?.readTurbo ? '已确认 Turbo ' : '已发送 Turbo 指令 ') + (on ? '开启' : '关闭'));
     },
   });
 
   registerCommand({
     name: 'turbotime',
-    usage: 'turbotime <1-199秒>',
-    description: '设置 Turbo 时长（v1.3+）',
-    args: [{ name: 'sec', type: 'int', required: true, min: 1, max: 199 }],
+    usage: 'turbotime <秒>',
+    description: '设置 Turbo 时长，0 恢复默认。按设备支持的格式限制为 199 或 600 秒',
+    args: [{ name: 'sec', type: 'int', required: true, min: 0, max: 600 }],
     execute: async (args, ctx) => {
-      const sec = parseIntRange(args[0], 1, 199, 'turbotime <1-199秒>');
+      const sec = parseIntRange(args[0], 0, 600, 'turbotime <秒>');
       const m = requireConnected(ctx);
       if (!m.writeTurboTime) throw new Error('固件不支持 Turbo（需要 v1.3+）');
       await m.writeTurboTime(sec);
-      ctx.log(`Turbo 时长 → ${sec}s`);
+      ctx.log(sec ? `Turbo 时长 → ${sec}s` : 'Turbo 时长已恢复默认');
     },
   });
 
@@ -377,22 +365,22 @@ export function registerBuiltinCommands(): void {
       const m = requireConnected(ctx);
       if (!m.writeLight) throw new Error('固件不支持灯光控制（需要 v1.3+）');
       await m.writeLight(value);
-      ctx.log(`灯光 → ${value}`);
+      ctx.log((ctx.session.snapshot.lightLevel === undefined ? '已发送亮度指令 ' : '已确认亮度 ') + value);
     },
   });
 
   registerCommand({
     name: 'blename',
     usage: 'blename <名称>',
-    description: '修改蓝牙名称（v1.3+）',
+    description: '修改蓝牙名称（固件 1.3 和 1.4）',
     args: [{ name: 'name', type: 'string', required: true, rest: true }],
     execute: async (args, ctx) => {
       const name = args.join(' ').trim();
       if (!name) throw new Error('名称不能为空。用法: blename <名称>');
       const m = requireConnected(ctx);
-      if (!m.writeBleName) throw new Error('固件不支持改名（需要 v1.3+）');
+      if (!m.writeBleName) throw new Error('当前固件不支持修改蓝牙名称');
       await m.writeBleName(name);
-      ctx.log(`蓝牙名称 → ${name}`);
+      ctx.log(`已发送蓝牙名称 ${name}`);
     },
   });
 
@@ -409,4 +397,5 @@ export function registerBuiltinCommands(): void {
       ctx.log(`BLE_SN 显示 → ${on ? '开' : '关'}`);
     },
   });
+  return commands;
 }

@@ -1,6 +1,6 @@
 {
   "name": "@gggxbbb/w96p-ble-sdk",
-  "version": "18.0.1",
+  "version": "18.1.0",
   "private": false,
   "description": "W96P/W66D BLE fan protocol SDK",
   "homepage": "https://github.com/gggxbbb/w96p-control/tree/main/packages/sdk",
@@ -20,10 +20,30 @@
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "files": ["dist"],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
   },
-  "dependencies": {},
-  "devDependencies": {},
-  "peerDependencies": {}
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "pnpm build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@types/web-bluetooth": "^0.0.21"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.2",
+    "typescript": "~6.0.2",
+    "vitest": "4.1.9"
+  }
 }

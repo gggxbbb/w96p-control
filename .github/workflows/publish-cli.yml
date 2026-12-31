@@ -1,58 +1,35 @@
 name: Publish CLI
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'packages/cli/**'
-      - 'packages/sdk/**'  # SDK 会编进 CLI 产物，其改动同样需要触发
-      - '.github/workflows/publish-cli.yml'
-  workflow_dispatch:  # 手动触发
+  workflow_dispatch:
+    inputs:
+      version:
+        description: CLI 版本号
+        required: true
+        type: string
 
 permissions:
-  id-token: write  # Required for OIDC
   contents: read
 
 jobs:
+  prepare:
+    uses: ./.github/workflows/prepare-package.yml
+    with:
+      package: cli
+      version: ${{ inputs.version }}
   publish:
+    if: github.ref == 'refs/heads/main'
+    needs: prepare
     runs-on: ubuntu-latest
-
+    permissions:
+      id-token: write
+      contents: read
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
-          package-manager-cache: false  # never use caching in release builds
-
-      # workspace 根安装：CLI 依赖 workspace:* 的 SDK（发布时 pnpm 自动转为已发布版本）
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # prepublishOnly 会自动执行：build (esbuild 打包) + typecheck + test
-      - name: Publish
-        working-directory: packages/cli
-        shell: bash
-        run: |
-          set +e
-          output=$(pnpm publish --access public --no-git-checks 2>&1)
-          status=$?
-          echo "$output"
-
-          if [ $status -eq 0 ]; then
-            echo "Publish succeeded"
-            exit 0
-          fi
-
-          if echo "$output" | grep -q "You cannot publish over the previously published versions"; then
-            echo "Version already published; treating as success."
-            exit 0
-          fi
-
-          echo "Publish failed with an unexpected error."
-          exit $status
+          package-manager-cache: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: cli-package
+      - run: npm publish ./cli.tgz --access public

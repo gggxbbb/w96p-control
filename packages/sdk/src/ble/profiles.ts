@@ -1,9 +1,7 @@
 /**
- * 设备型号检测与默认值
+ * 电机数据格式与档位默认值
  *
- * 硬件通过 FFD3 字节长度区分：
- *   >= 5 字节 → 完整模式（W96P，有电机电压）
- *   == 2 字节 → 兼容模式（W66D，无电机电压）
+ * FFD3 的长度用于选择电机解析方式。设备身份需要单独确认。
  */
 
 /** 风扇转速范围 */
@@ -23,7 +21,8 @@ export const DEFAULT_SPEEDS_COMPAT: readonly [number, number, number, number] = 
  * @param ffd3ByteLength - FFD3 特征值字节长度
  */
 export function isCompatModel(ffd3ByteLength: number): boolean {
-  return ffd3ByteLength < 5;
+  if (ffd3ByteLength !== 2 && ffd3ByteLength < 5) throw new Error('电机数据长度异常');
+  return ffd3ByteLength === 2;
 }
 
 /**

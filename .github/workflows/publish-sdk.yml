@@ -1,51 +1,35 @@
 name: Publish SDK
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'packages/sdk/**'
-      - '.github/workflows/publish-sdk.yml'
-  workflow_dispatch:  # 手动触发
+  workflow_dispatch:
+    inputs:
+      version:
+        description: SDK 版本号，主版本跟随兼容固件系列
+        required: true
+        type: string
 
 permissions:
-  id-token: write  # Required for OIDC
   contents: read
 
 jobs:
+  prepare:
+    uses: ./.github/workflows/prepare-package.yml
+    with:
+      package: sdk
+      version: ${{ inputs.version }}
   publish:
+    if: github.ref == 'refs/heads/main'
+    needs: prepare
     runs-on: ubuntu-latest
-
+    permissions:
+      id-token: write
+      contents: read
     steps:
-      - uses: actions/checkout@v6
-
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
-          package-manager-cache: false  # never use caching in release builds
-
-      - name: Install dependencies
-        working-directory: packages/sdk
-        run: npm ci
-      - name: Publish
-        working-directory: packages/sdk
-        shell: bash
-        run: |
-          set +e
-          output=$(npm publish --access public 2>&1)
-          status=$?
-          echo "$output"
-
-          if [ $status -eq 0 ]; then
-            echo "Publish succeeded"
-            exit 0
-          fi
-
-          if echo "$output" | grep -q "You cannot publish over the previously published versions"; then
-            echo "Version already published; treating as success."
-            exit 0
-          fi
-
-          echo "Publish failed with an unexpected error."
-          exit $status
+          package-manager-cache: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: sdk-package
+      - run: npm publish ./sdk.tgz --access public
